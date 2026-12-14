@@ -14,6 +14,12 @@ import * as runs from "./views/runs.js";
 import * as shop from "./views/store.js";
 import * as selling from "./views/selling.js";
 import * as billing from "./views/billing.js";
+import * as listenHome from "./listen/home.js";
+import * as search from "./listen/search.js";
+import * as library from "./listen/library.js";
+import * as person from "./listen/person.js";
+import * as player from "./listen/player.js";
+import { icon } from "./listen/icons.js";
 
 export const state = { me: null };
 
@@ -37,7 +43,10 @@ const publicRoutes = {
 
 // Pages for signed-in users: [render, who may see it].
 const routes = {
-  "": [home, () => true],
+  "": [(parts, me) => (me.user.org_id ? listenHome.page(parts, me) : home(parts, me)), () => true],
+  search: [search.page, (me) => Boolean(me.user.org_id)],
+  library: [library.page, (me) => Boolean(me.user.org_id)],
+  people: [person.page, (me, parts) => Boolean(me.user.org_id) && /^[0-9a-f-]{36}$/.test(parts[1] || "")],
   account: [account.page, () => true],
   files: [files.page, (me) => Boolean(me.user.org_id)],
   reviews: [reviews.page, isReviewer],
@@ -78,7 +87,8 @@ async function route() {
 
   const r = routes[parts[0]];
   if (!r || !r[1](me, parts)) return go("#/");
-  mount(shell(me, parts, await r[0](parts, me)));
+  player.mount(me);
+  mount(shell(me, parts, await r[0](parts, me, params)));
 }
 
 export function go(hash) {
@@ -86,25 +96,34 @@ export function go(hash) {
   else location.hash = hash;
 }
 
-// shell is the signed-in layout: navigation plus the page.
+// shell is the signed-in layout: navigation plus the page. Listening
+// comes first (Home, Search, Your library); making, selling and running
+// the organization follow.
 function shell(me, parts, content) {
   const here = "#/" + parts.join("/");
-  const link = (href, label) => h("a", { class: "item", href, "aria-current": here === href ? "page" : null }, label);
+  const link = (href, label, ic) => h("a", { class: "item" + (ic ? " main-item" : ""), href, "aria-current": here === href ? "page" : null },
+    ic && icon(ic, 22), h("span", {}, label));
+  const member = Boolean(me.user.org_id);
+  const music = [
+    has(me, "buy") && link("#/store", "Store"),
+    member && link("#/purchases", "Orders"),
+    member && link("#/files", "My files"),
+    isReviewer(me) && link("#/reviews", "Reviews"),
+    has(me, "sell") && link("#/selling", "Selling"),
+    me.user.role !== "org_admin" && has(me, "books") && [link("#/sales", "Sales"), link("#/books", "Books")],
+    me.user.role !== "org_admin" && (me.features || []).includes("runs_view") && link("#/runs", "Workflow runs"),
+  ];
   const nav = h("nav", { class: "nav", "aria-label": "Main" },
     h("div", { class: "nav-head" },
       h("a", { class: "brand", href: "#/" }, h("span", { class: "brand-mark", "aria-hidden": "true" }), h("span", { class: "brand-name" }, "Odrerir")),
       h("button", { class: "btn secondary small nav-toggle", type: "button", "aria-expanded": "false",
         onclick: (e) => { const open = nav.classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", open); } }, "Menu")),
     h("div", { class: "links" },
-      link("#/", "Home"),
-      me.user.org_id && link("#/files", "My files"),
-      isReviewer(me) && link("#/reviews", "Reviews"),
-      has(me, "buy") && link("#/store", "Store"),
-      me.user.org_id && link("#/purchases", "My purchases"),
-      has(me, "sell") && link("#/selling", "Selling"),
-      me.user.role !== "org_admin" && has(me, "books") && [link("#/sales", "Sales"), link("#/books", "Books")],
-      me.user.role !== "org_admin" && (me.features || []).includes("runs_view") && link("#/runs", "Workflow runs"),
-      link("#/account", "Your account"),
+      link("#/", "Home", "home"),
+      member && link("#/search", "Search", "search"),
+      member && link("#/library", "Your library", "library"),
+      music.flat().some(Boolean) && h("p", { class: "label section" }, "Music"),
+      music,
       me.user.org_id && me.user.role === "org_admin" && [
         h("p", { class: "label section" }, me.org_name || "Organization"),
         link(`#/orgs/${me.user.org_id}/users`, "People"),
@@ -129,6 +148,8 @@ function shell(me, parts, content) {
         link("#/system/audit", "Activity log"),
       ],
       h("div", { class: "spacer" }),
+      member && link(`#/people/${me.user.id}`, "Your profile"),
+      link("#/account", "Your account"),
       h("p", { class: "small muted" }, me.user.email),
       h("button", { class: "btn secondary small", type: "button", onclick: logout }, "Sign out")));
   return h("div", { class: "shell" }, nav, h("main", { id: "main" }, content));
@@ -136,6 +157,7 @@ function shell(me, parts, content) {
 
 export async function logout() {
   try { await post("/auth/logout"); } catch { /* already signed out */ }
+  player.stop();
   state.me = null;
   go("#/login");
 }

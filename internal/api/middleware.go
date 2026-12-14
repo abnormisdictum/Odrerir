@@ -19,12 +19,14 @@ import (
 const cookieName = "__Host-odrerir"
 
 // csp allows only this server's own scripts, styles, images and fonts,
-// and audio the page decrypted itself (blob: URLs).
+// and audio the page decrypted itself: blob: URLs, or /stream/ addresses
+// that its own service worker (/sw.js) answers by decrypting chunks.
 // Trusted Types forbid writing HTML strings into the page, which closes
-// off most cross-site scripting.
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; font-src 'self'; " +
-	"connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; " +
-	"require-trusted-types-for 'script'; trusted-types 'none'"
+// off most cross-site scripting; the one policy allowed, "odrerir-sw",
+// accepts only the address /sw.js (web/static/js/listen/stream.js).
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; font-src 'self'; " +
+	"connect-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; " +
+	"require-trusted-types-for 'script'; trusted-types odrerir-sw"
 
 // securityHeaders sets protective headers on every response.
 func securityHeaders(next http.Handler) http.Handler {

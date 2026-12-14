@@ -30,7 +30,7 @@ export function chunkNonce(idx, final, variant = 0) {
   return n;
 }
 
-const chunkAAD = (org, file, idx, final, variant = 0) =>
+export const chunkAAD = (org, file, idx, final, variant = 0) =>
   utf8(`odrerir-chunk-v1|${org}|${file}|${idx}|${variant}|${final ? 1 : 0}`);
 
 export const chunkCount = (size, chunk) => Math.max(1, Math.ceil(size / chunk));
@@ -138,29 +138,52 @@ export async function upload(file, onProgress = () => {}) {
   }
 }
 
-// openManifest checks a file's signatures and opens its key and details.
-// For the person's own files the signatures are checked against their own
-// unlocked keys, not keys the server hands out. A reviewer checks them
-// against the uploader's public keys and opens the key shared with them.
-async function openManifest(f, keys, signer) {
+// verifyManifest checks a manifest's two signatures (ML-DSA-65 and
+// Ed25519, both must hold) and that it names this very file.
+export function verifyManifest(f, pub) {
   const data = unb64(f.manifest);
-  const pub = signer || { mldsa: keys.mldsa.publicKey, ed: keys.ed.publicKey };
   const okDSA = ml_dsa65.verify(unb64(f.sig_mldsa), data, pub.mldsa, { context: SIG_CONTEXT });
   const okEd = ed25519.verify(unb64(f.sig_ed25519), data, pub.ed);
   if (!okDSA || !okEd) throw new Error("This file's signature is not valid.");
   const m = JSON.parse(new TextDecoder().decode(data));
-  if (m.v !== 1 || m.file_id !== f.id || m.org_id !== f.org_id || m.owner_id !== f.owner_id || m.chunk_size !== f.chunk_size) {
+  const id = f.id || f.file_id;
+  if (m.v !== 1 || m.file_id !== id || m.org_id !== f.org_id || m.owner_id !== f.owner_id || m.chunk_size !== f.chunk_size) {
     throw new Error("This file's manifest does not match it.");
   }
+  return m;
+}
+
+// openMeta decrypts a file's name, type and size with its key.
+export async function openMeta(K, fileID, m) {
+  return JSON.parse(new TextDecoder().decode(await open(K, META_NONCE, unb64(m.meta), utf8(`odrerir-meta-v1|${fileID}`))));
+}
+
+// openRaw checks a file's signatures and opens its key K (raw bytes).
+// For the person's own files the signatures are checked against their own
+// unlocked keys, not keys the server hands out. A reviewer checks them
+// against the uploader's public keys and opens the key shared with them.
+async function openRaw(f, keys, signer) {
+  const m = verifyManifest(f, signer || { mldsa: keys.mldsa.publicKey, ed: keys.ed.publicKey });
   let wrapped = m.owner_key;
   if (signer) {
     const me = state.me.user.id;
     wrapped = (m.recipients || []).find((r) => r.user_id === me);
     if (!wrapped) throw new Error("This file was not shared with you.");
   }
-  const K = await aesKey(await unwrapKey(wrapped, keys.kem.secretKey, f.id));
-  const meta = JSON.parse(new TextDecoder().decode(await open(K, META_NONCE, unb64(m.meta), utf8(`odrerir-meta-v1|${f.id}`))));
-  return { m, K, meta };
+  return { m, raw: await unwrapKey(wrapped, keys.kem.secretKey, f.id) };
+}
+
+async function openManifest(f, keys, signer) {
+  const { m, raw } = await openRaw(f, keys, signer);
+  const K = await aesKey(raw);
+  raw.fill(0);
+  return { m, K, meta: await openMeta(K, f.id, m) };
+}
+
+// ownKey opens the key K of one of the person's own files, as raw bytes
+// (to share it with the key service when the track goes on sale).
+export async function ownKey(f) {
+  return (await openRaw(f, unlockedKeys(), null)).raw;
 }
 
 // list returns the person's files with their names, newest first.
@@ -176,7 +199,7 @@ export async function list() {
   }));
 }
 
-async function getChunk(base, idx) {
+export async function getChunk(base, idx) {
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(`${base}/chunks/${idx}`, { credentials: "same-origin", cache: "no-store" });
     if (res.ok) return new Uint8Array(await res.arrayBuffer());

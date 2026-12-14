@@ -152,6 +152,6 @@ The server never sees the plaintext audio or the artist's private key.
 2. **Watermark robustness:** does the mark survive transcoding (for example to low-bitrate MP3 or AAC), resampling, re-recording and trimming? Which watermarking method do we use?
 3. **Codec:** FLAC, Opus, AAC or several? Chunk boundaries may need to line up with codec frames for clean seeking.
 4. **Key recovery:** add a passphrase-wrapped backup of the listener's private key, a second device, or a social recovery scheme?
-5. **HSM/KMS provider:** which one, whether it supports ML-KEM wrapping, and whether it can unwrap and re-wrap inside the device so K never reaches server memory.
+5. **HSM/KMS provider:** which one, whether it supports ML-KEM wrapping, and whether it can unwrap and re-wrap inside the device so K never reaches server memory. Until one is chosen, a software key service with one sealed X-Wing key per organization does this (chosen December 2026; see [listening](listening.md)).
 6. **Collusion-resistant patterns:** use a traitor-tracing code (for example a Tardos code) to choose A/B patterns?
 7. **ML-DSA implementation in Go:** which library, and when we can drop the Ed25519 companion signature.

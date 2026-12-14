@@ -36,5 +36,4 @@ Uploads not finished in time (24 hours by default; set in the workflow) are dele
 ## Not yet built
 
 - A/B watermark variants (the nonce already reserves the variant byte).
-- Wrapping K to a service key for sales, and re-wrapping to listeners.
-- Streaming playback before the whole file has downloaded, and saving very large files straight to disk.
+- Streaming playback of one's own files before the whole file has downloaded, and saving very large files straight to disk. (Bought tracks already stream; see [listening](listening.md).)

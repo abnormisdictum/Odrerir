@@ -55,7 +55,7 @@ type Options struct {
 	Bundled   *storage.TargetConfig // nil when no bundled backup store is set up
 	Bootstrap bool                  // true when no sysadmin exists yet
 	Payments  *payments.Registry    // nil for the standard providers
-	Keys      keyservice.Service    // nil until a key service is chosen
+	Keys      keyservice.Service    // nil for the software key service
 }
 
 // New returns the API. Call Apply with the server settings before serving.
@@ -81,7 +81,7 @@ func New(o Options) *API {
 			stripe.New(client, ""), paypal.New(client, ""), mollie.New(client, ""), testpay.New(o.Store, a.publicURL))
 	}
 	if a.keys == nil {
-		a.keys = keyservice.Waiting{}
+		a.keys = keyservice.NewSoftware(o.Store, o.Box)
 	}
 	none := ""
 	a.server.Store(&none)
@@ -144,6 +144,17 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("POST /api/v1/me/orders/{id}/check", a.full(a.checkOrder))
 	m.Handle("POST /api/v1/me/orders/{id}/test-checkout", a.full(a.answerTestCheckout))
 	m.Handle("GET /api/v1/me/library", a.full(a.myLibrary))
+	m.Handle("GET /api/v1/me/library/{id}", a.feature(permissions.Listen, a.libraryTrack))
+	m.Handle("GET /api/v1/me/library/{id}/chunks/{n}", a.feature(permissions.Listen, a.libraryChunk))
+	m.Handle("GET /api/v1/me/service-key", a.feature(permissions.Sell, a.serviceKey))
+	m.Handle("PUT /api/v1/me/tracks/{id}/service-key", a.feature(permissions.Sell, a.putServiceKey))
+
+	// Listening together: people, artists, following and search.
+	m.Handle("GET /api/v1/people/{id}", a.member(a.getPerson))
+	m.Handle("PUT /api/v1/people/{id}/follow", a.member(a.follow))
+	m.Handle("DELETE /api/v1/people/{id}/follow", a.member(a.unfollow))
+	m.Handle("GET /api/v1/me/following", a.member(a.myFollowing))
+	m.Handle("GET /api/v1/search", a.member(a.search))
 	m.Handle("GET /api/v1/payment-providers", a.feature(permissions.Sell, a.listProviders))
 	m.Handle("GET /api/v1/me/payment-accounts", a.feature(permissions.Sell, a.listPaymentAccounts))
 	m.Handle("POST /api/v1/me/payment-accounts", a.feature(permissions.Sell, a.createPaymentAccount))

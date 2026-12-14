@@ -103,14 +103,15 @@ type Listing struct {
 	AccountID  string    `json:"account_id"`
 	OnSale     bool      `json:"on_sale"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	KeyShared  bool      `json:"key_shared"` // the artist shared the track key with the key service
 }
 
-const listingCols = `l.file_id, l.org_id, l.artist_id, coalesce(nullif(u.name, ''), u.email), l.title, l.currency, l.price,
-	l.account_id, l.on_sale, l.updated_at`
+const listingCols = `l.file_id, l.org_id, l.artist_id, coalesce(nullif(u.name, ''), 'Unnamed artist'), l.title, l.currency, l.price,
+	l.account_id, l.on_sale, l.updated_at, l.service_key IS NOT NULL`
 
 func scanListing(row pgx.Row) (*Listing, error) {
 	var l Listing
-	err := row.Scan(&l.FileID, &l.OrgID, &l.ArtistID, &l.ArtistName, &l.Title, &l.Currency, &l.Price, &l.AccountID, &l.OnSale, &l.UpdatedAt)
+	err := row.Scan(&l.FileID, &l.OrgID, &l.ArtistID, &l.ArtistName, &l.Title, &l.Currency, &l.Price, &l.AccountID, &l.OnSale, &l.UpdatedAt, &l.KeyShared)
 	return &l, mapErr(err)
 }
 
@@ -132,12 +133,25 @@ func (s *Store) SaleListing(ctx context.Context, orgID, fileID string) (*Listing
 		WHERE l.file_id=$1 AND l.org_id=$2 AND l.on_sale AND f.outcome='published' AND NOT a.disabled AND NOT u.disabled`, fileID, orgID))
 }
 
+// ListingFilter narrows StoreListings. OrgID is required.
+type ListingFilter struct {
+	OrgID    string
+	ArtistID string // only this artist's tracks
+	Query    string // title or artist name contains this text
+	Limit    int    // at most 500
+}
+
 // StoreListings lists what can be bought in an organization, newest first.
-func (s *Store) StoreListings(ctx context.Context, orgID string) ([]Listing, error) {
+func (s *Store) StoreListings(ctx context.Context, f ListingFilter) ([]Listing, error) {
+	if f.Limit <= 0 || f.Limit > 500 {
+		f.Limit = 500
+	}
 	return collectListings(s.db.Read.Query(ctx, "SELECT "+listingCols+` FROM listings l JOIN users u ON u.id=l.artist_id
 		JOIN files f ON f.id=l.file_id JOIN payment_accounts a ON a.id=l.account_id
 		WHERE l.org_id=$1 AND l.on_sale AND f.outcome='published' AND NOT a.disabled AND NOT u.disabled
-		ORDER BY l.updated_at DESC LIMIT 500`, orgID))
+			AND ($2::uuid IS NULL OR l.artist_id=$2)
+			AND ($3 = '' OR l.title ILIKE $3 ESCAPE '\' OR u.name ILIKE $3 ESCAPE '\')
+		ORDER BY l.updated_at DESC LIMIT $4`, f.OrgID, nullID(f.ArtistID), likePattern(f.Query), f.Limit))
 }
 
 // ArtistTrack is one of an artist's published files and its listing, if any.

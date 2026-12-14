@@ -5,6 +5,23 @@ import { h, fill, form, field, toast, date, copyBox } from "../dom.js";
 import { get, post, put, del } from "../api.js";
 import { fmt, decimal, feeOn, feeText, parseDecimal } from "../money.js";
 import { orderBadge } from "./store.js";
+import * as keys from "../crypto/keys.js";
+import { shareWithService, servicePublicKey } from "../crypto/tracks.js";
+import { askUnlock } from "../listen/unlock.js";
+
+// shareKeys lets buyers play the given tracks: each track's key is wrapped
+// in this browser to the organization's key service. It needs the
+// artist's unlocked key; false if they did not unlock it.
+async function shareKeys(fileIDs) {
+  if (!fileIDs.length) return true;
+  if (!keys.isUnlocked() && !(await askUnlock())) return false;
+  const [{ files }, svc] = await Promise.all([get("/me/files"), servicePublicKey()]);
+  for (const id of fileIDs) {
+    const f = files.find((x) => x.id === id);
+    if (f) await shareWithService(f, svc);
+  }
+  return true;
+}
 
 export async function page() {
   const body = h("div", { class: "stack" });
@@ -63,9 +80,16 @@ function tracksCard(res, accounts, prov, render) {
   const cur = res.currency;
   const usable = accounts.filter((a) => !a.disabled);
   if (!cur) return h("section", { class: "card" }, h("h2", {}, "Your tracks"), h("p", { class: "muted" }, "The store is not open yet: an administrator has to choose its currency."));
+  const locked = res.tracks.filter((t) => t.listing && !t.listing.key_shared).map((t) => t.file_id);
   return h("section", { class: "card stack" },
     h("h2", {}, "Your tracks"),
     h("p", { class: "small muted" }, `Prices are in ${cur}. Listeners pay your price plus the organization's ${feeText(res.fee, cur)}.`),
+    locked.length > 0 && h("div", { class: "notice row between" },
+      h("span", {}, `Buyers can't play ${locked.length === 1 ? "one of your tracks" : `${locked.length} of your tracks`} yet. Unlock them with your encryption key; it stays on this device.`),
+      h("button", { class: "btn small", type: "button", onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        try { if (await shareKeys(locked)) toast("Buyers can now play your tracks."); render(); } catch (x) { toast(x.message); render(); }
+      } }, "Unlock for buyers")),
     res.tracks.length ? res.tracks.map((t) => trackForm(t, usable, cur, res.fee, render)) :
       h("p", { class: "muted" }, "Tracks appear here once they are published by the upload workflow."));
 }
@@ -83,6 +107,7 @@ function trackForm(t, accounts, cur, fee, render) {
   return h("details", { class: "card-inner", open: !l },
     h("summary", {}, h("strong", {}, l?.title || `Track ${t.file_id.slice(0, 8)}`), " ",
       l?.on_sale ? h("span", { class: "badge ok" }, `On sale · ${fmt(l.price, l.currency)}`) : h("span", { class: "badge" }, "Not on sale"),
+      l && !l.key_shared && [" ", h("span", { class: "badge off" }, "Locked for buyers")],
       h("span", { class: "small muted" }, ` published ${date(t.published_at)}`)),
     accounts.length ? form([
       field("Title shown in the store", { name: "title", required: true, maxlength: 200, value: l?.title || "" }),
@@ -92,7 +117,8 @@ function trackForm(t, accounts, cur, fee, render) {
       h("label", { class: "check" }, h("input", { type: "checkbox", name: "on_sale", checked: l ? l.on_sale : true }), " On sale"),
     ], "Save", async (v) => {
       await put(`/me/tracks/${t.file_id}`, { title: v.title, price: v.price, account_id: v.account_id, on_sale: v.on_sale === "on" });
-      toast("Saved.");
+      const shared = l?.key_shared || (await shareKeys([t.file_id]));
+      toast(shared ? "Saved." : "Saved. Buyers can play it once you unlock it for them.");
       render();
     }) : h("p", { class: "muted" }, "Connect a payment account first."));
 }

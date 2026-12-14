@@ -55,7 +55,8 @@ export async function purchases(parts) {
       h("h2", {}, "Library"),
       lib.length ? h("ul", { class: "plain stack-sm" }, lib.map((it) => h("li", { class: "row between" },
         h("span", {}, h("strong", {}, it.title), ` by ${it.artist_name} `, testBadge(!it.live)),
-        h("span", { class: "small muted" }, it.key_state === "ready" ? "Ready to play" : "Key on its way: playback comes with the player")))) :
+        h("span", { class: "small muted" }, it.key_state === "ready" ? h("a", { href: "#/library" }, "Play in your library")
+          : it.waiting_for === "your_key" ? "Set up your encryption key in your library to unlock it" : "Waiting for the artist to unlock it")))) :
         h("p", { class: "muted" }, "Tracks you buy appear here.")),
     h("section", { class: "card stack" },
       h("h2", {}, "Orders"),
