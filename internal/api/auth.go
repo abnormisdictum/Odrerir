@@ -22,63 +22,91 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	email := normEmail(in.Email)
+	u, err := a.checkPassword(r, normEmail(in.Email), in.Password)
+	if err != nil {
+		failLogin(w, r, err)
+		return
+	}
+	stage, ssoSlug, err := a.stageAfterPassword(r, u)
+	if err != nil {
+		failLogin(w, r, err)
+		return
+	}
+	if ssoSlug != "" {
+		// The password was right, so saying this reveals nothing new.
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "Your organization requires single sign-on.", "sso": ssoSlug})
+		return
+	}
+	a.startSession(w, r, u, stage, false)
+}
+
+// errBadLogin is any sign-in refusal that must not say why.
+var errBadLogin = errors.New("bad login")
+
+// failLogin answers errBadLogin with the one vague message, and anything
+// else as an internal error.
+func failLogin(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, errBadLogin) {
+		fail(w, http.StatusUnauthorized, badLogin)
+		return
+	}
+	internal(w, r, err)
+}
+
+// checkPassword returns the account if the password is right and the
+// account may sign in. Every refusal is errBadLogin and takes about as
+// long as a real password check, so it reveals nothing.
+func (a *API) checkPassword(r *http.Request, email, pw string) (*store.User, error) {
 	u, err := a.store.UserByEmail(r.Context(), email)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && !u.HasPassword) {
-		password.VerifyDummy(in.Password) // same timing as a real check
-		fail(w, http.StatusUnauthorized, badLogin)
-		return
+		password.VerifyDummy(pw) // same timing as a real check
+		return nil, errBadLogin
 	} else if err != nil {
-		internal(w, r, err)
-		return
+		return nil, err
 	}
 	if u.LockedUntil != nil && u.LockedUntil.After(time.Now()) {
-		password.VerifyDummy(in.Password)
+		password.VerifyDummy(pw)
 		a.audit(r, u.OrgID, &u.ID, "login.locked", u.Email)
-		fail(w, http.StatusUnauthorized, badLogin)
-		return
+		return nil, errBadLogin
 	}
-	ok, err := password.Verify(in.Password, u.PasswordHash)
-	if err != nil || !ok {
+	if ok, err := password.Verify(pw, u.PasswordHash); err != nil || !ok {
 		a.store.RecordLoginFailure(r.Context(), u.ID)
 		a.audit(r, u.OrgID, &u.ID, "login.failure", u.Email)
-		fail(w, http.StatusUnauthorized, badLogin)
-		return
+		return nil, errBadLogin
 	}
 	a.store.ResetLoginFailures(r.Context(), u.ID)
 	if u.Disabled {
-		fail(w, http.StatusUnauthorized, badLogin)
-		return
+		return nil, errBadLogin
 	}
+	return u, nil
+}
 
-	// Policies come from the organization and system settings.
+// stageAfterPassword applies the organization's and the system's sign-in
+// policies to someone whose password was right. It returns the stage the
+// new session starts in, or the organization's short name when it
+// requires single sign-on instead.
+func (a *API) stageAfterPassword(r *http.Request, u *store.User) (stage, ssoSlug string, err error) {
 	pc := &store.Context{User: *u}
 	if u.OrgID != nil {
 		org, err := a.store.OrgByID(r.Context(), *u.OrgID)
 		if err != nil {
-			internal(w, r, err)
-			return
+			return "", "", err
 		}
 		if org.Disabled && !u.Sysadmin {
-			fail(w, http.StatusUnauthorized, badLogin)
-			return
+			return "", "", errBadLogin
 		}
 		pc.OrgRequireMFA, pc.OrgRequireSSO = org.RequireMFA, org.RequireSSO
 		if auth.SSORequired(pc) {
-			// The password was right, so saying this reveals nothing new.
-			writeJSON(w, http.StatusForbidden, map[string]string{
-				"error": "Your organization requires single sign-on.", "sso": org.Slug})
-			return
+			return "", org.Slug, nil
 		}
 	}
 	sys, err := a.store.GetSystemSettings(r.Context())
 	if err != nil {
-		internal(w, r, err)
-		return
+		return "", "", err
 	}
 	pc.SysRequireMFA = sys.RequireMFA
-	stage := auth.StageAfterPassword(u.HasMFA, auth.MFARequired(pc))
-	a.startSession(w, r, u, stage, false)
+	return auth.StageAfterPassword(u.HasMFA, auth.MFARequired(pc)), "", nil
 }
 
 // startSession creates a session in stage and sets the cookie.
@@ -153,6 +181,31 @@ func (a *API) bootstrapStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"needed": a.bootstrap.Load()})
 }
 
+// firstSysadmin is what the welcome page sends.
+type firstSysadmin struct {
+	BaseURL               string `json:"base_url"`
+	Email, Name, Password string
+}
+
+// check validates the welcome page's answers and returns the server
+// settings for the base URL. The email and name come back cleaned.
+func (in *firstSysadmin) check() (settings.Server, error) {
+	server := settings.Defaults(in.BaseURL)
+	if err := server.Validate(); err != nil {
+		return server, userError(err.Error())
+	}
+	in.Email = normEmail(in.Email)
+	name, ok := cleanName(in.Name, true)
+	if in.Email == "" || !ok {
+		return server, userError("Enter a valid email address and name.")
+	}
+	in.Name = name
+	if password.CheckPolicy(in.Password) != nil {
+		return server, userError("The password must be 12 to 256 characters long.")
+	}
+	return server, nil
+}
+
 // createFirstSysadmin sets a new server's base URL and creates its first
 // system administrator.
 func (a *API) createFirstSysadmin(w http.ResponseWriter, r *http.Request) {
@@ -160,10 +213,7 @@ func (a *API) createFirstSysadmin(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusTooManyRequests, "Too many attempts. Please wait a minute.")
 		return
 	}
-	var in struct {
-		BaseURL               string `json:"base_url"`
-		Email, Name, Password string
-	}
+	var in firstSysadmin
 	if !decode(w, r, &in) {
 		return
 	}
@@ -174,22 +224,12 @@ func (a *API) createFirstSysadmin(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "A system administrator already exists.")
 		return
 	}
-	server := settings.Defaults(in.BaseURL)
-	if err := server.Validate(); err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
+	server, err := in.check()
+	if err != nil {
+		failErr(w, r, err)
 		return
 	}
-	email := normEmail(in.Email)
-	name, okName := cleanName(in.Name, true)
-	if email == "" || !okName {
-		fail(w, http.StatusBadRequest, "Enter a valid email address and name.")
-		return
-	}
-	if password.CheckPolicy(in.Password) != nil {
-		fail(w, http.StatusBadRequest, "The password must be 12 to 256 characters long.")
-		return
-	}
-	u, err := a.store.CreateFirstSysadmin(r.Context(), email, name, password.Hash(in.Password))
+	u, err := a.store.CreateFirstSysadmin(r.Context(), in.Email, in.Name, password.Hash(in.Password))
 	if errors.Is(err, store.ErrConflict) {
 		a.endBootstrap()
 		fail(w, http.StatusConflict, "A system administrator already exists.")
@@ -201,11 +241,7 @@ func (a *API) createFirstSysadmin(w http.ResponseWriter, r *http.Request) {
 	a.endBootstrap()
 	a.audit(r, nil, &u.ID, "bootstrap.sysadmin", u.Email)
 	// Only the person who created the administrator sets the base URL.
-	if err := a.store.SetServerSettings(r.Context(), a.box, server); err != nil {
-		internal(w, r, err)
-		return
-	}
-	if err := a.Apply(r.Context(), server); err != nil {
+	if err := a.applyServer(r, server); err != nil {
 		internal(w, r, err)
 		return
 	}

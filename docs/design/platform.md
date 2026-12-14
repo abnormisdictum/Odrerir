@@ -68,13 +68,17 @@ The rule is: post-quantum or hybrid wherever a standard exists, 256-bit symmetri
 | Browser to server, authentication | ECDSA P-384 certificate | **No.** Browsers do not accept ML-DSA certificates yet |
 | TOTP codes | HMAC-SHA1 with a 256-bit secret | Authenticator apps only support HMAC-SHA1; HMAC does not rely on SHA-1's collision resistance |
 | Server to identity provider | TLS; hybrid post-quantum offered first | Only if the provider supports it |
+| Server to payment providers (Stripe, PayPal, Mollie) | TLS; hybrid post-quantum offered first | Only if the provider supports it. These calls carry the artist's secret API key |
+| Server to Let's Encrypt (when chosen) | TLS; Go's defaults, hybrid post-quantum offered first | Only if Let's Encrypt supports it. Carries no secrets, only signed certificate requests |
+| Behind a reverse proxy (such as Pangolin) | The browser talks to the proxy, the proxy to Odrerir | Browser to proxy depends on the proxy; proxy to Odrerir is post-quantum, because Odrerir accepts nothing else |
 | Identity provider's ID tokens | RSA or ECDSA, chosen by the provider | **No.** Not under our control |
 
 Notes:
 
 - Older browsers without ML-KEM cannot connect. Turning off "Post-quantum protection only" in Server settings lets them in with classical X25519, at the cost of post-quantum protection for them.
 - Go does not let programs pick TLS 1.3 cipher suites and prefers AES-128-GCM. We change Go's internal preference list, which the Go team keeps reachable for this purpose (`internal/tlsconf/ciphers.go`); a test fails if a future Go release stops honouring it.
-- The PostgreSQL certificate's own signature is ECDSA from a throw-away key, because Go 1.27 does not yet advertise ML-DSA for certificate signatures and OpenSSL then refuses the certificate. That signature carries no trust: the server pins the exact certificate, and the handshake is authenticated with its ML-DSA-65 key.
+- The PostgreSQL certificate's own signature is ECDSA from a throw-away key, because Go 1.27 does not yet advertise ML-DSA for certificate signatures and OpenSSL then refuses the certificate (checked again on Go 1.27.5 in December 2026: `crypto/tls` still leaves ML-DSA out of `signature_algorithms_cert`, go.dev/issue/82536). That signature carries no trust: the server pins the exact certificate, and the handshake is authenticated with its ML-DSA-65 key.
+- Browsers still accept no post-quantum certificates (December 2026). Chrome and Let's Encrypt are working towards Merkle Tree Certificates, with Let's Encrypt aiming for production in 2027; we will switch when browsers accept them.
 - Go 1.27 has ML-DSA in its standard library (`crypto/mldsa`), which answers open question 7 of the delivery design.
 
 ## 7. Settings and guided setup

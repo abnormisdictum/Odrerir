@@ -48,6 +48,12 @@ jobs:
           grep -q "Negotiated TLS1.3 group: X25519MLKEM768" tls.txt
           grep -q "TLS_AES_256_GCM_SHA384\|TLS_CHACHA20_POLY1305_SHA256" tls.txt
 
+      - name: Check the object store answers over post-quantum TLS
+        run: |
+          docker run --rm --network odrerir_storage --entrypoint sh "$(grep '^POSTGRES_IMAGE=' .env | cut -d= -f2)" -c \
+            'echo | openssl s_client -connect storage:8333 -groups X25519MLKEM768 2>&1' | tee s3-tls.txt
+          grep -q "Negotiated TLS1.3 group: X25519MLKEM768" s3-tls.txt
+
       - name: Show logs on failure
         if: failure()
         run: docker compose logs --no-color

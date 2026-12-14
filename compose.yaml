@@ -8,6 +8,13 @@ x-hardening: &hardening
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
 
+# PostgreSQL and SeaweedFS start as root only to hand their data folders to
+# their own user and switch to it; these are the only powers that needs.
+x-drop-to-user: &drop-to-user
+  cap_drop: [ALL]
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+  security_opt: ["no-new-privileges:true"]
+
 services:
   # Creates passwords, the master key and certificates on first run only.
   secrets:
@@ -58,7 +65,7 @@ services:
         volume: { subpath: postgres }
     networks: [db]
     shm_size: 128mb
-    security_opt: ["no-new-privileges:true"]
+    <<: *drop-to-user
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
@@ -99,7 +106,7 @@ services:
         read_only: true
         volume: { subpath: storage }
     networks: [storage]
-    security_opt: ["no-new-privileges:true"]
+    <<: *drop-to-user
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8888/healthz"]
       interval: 10s

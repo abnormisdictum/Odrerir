@@ -128,10 +128,7 @@ func (a *API) saveServer(r *http.Request, c *store.Context, old, in settings.Ser
 			return userError("The backup store did not answer, or refused the keys. Nothing was changed.")
 		}
 	}
-	if err := a.store.SetServerSettings(r.Context(), a.box, in); err != nil {
-		return err
-	}
-	if err := a.Apply(r.Context(), in); err != nil {
+	if err := a.applyServer(r, in); err != nil {
 		return err
 	}
 	if in.Backup.Mode != settings.BackupNone && old.Backup.Mode == settings.BackupNone {
@@ -139,6 +136,14 @@ func (a *API) saveServer(r *http.Request, c *store.Context, old, in settings.Ser
 	}
 	a.audit(r, nil, &c.User.ID, "server.settings", in.PublicURL)
 	return nil
+}
+
+// applyServer saves server settings and puts them to use at once.
+func (a *API) applyServer(r *http.Request, in settings.Server) error {
+	if err := a.store.SetServerSettings(r.Context(), a.box, in); err != nil {
+		return err
+	}
+	return a.Apply(r.Context(), in)
 }
 
 // queueAllReplicated asks for a full copy of every organization that wants
