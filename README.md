@@ -86,6 +86,11 @@ go test ./...
 go build ./cmd/odrerir
 ```
 
+GitHub Actions run on every pull request and every push to `main`:
+
+- **Test** (`.github/workflows/test.yml`): module checks, formatting, `go vet`, all tests with the race detector, and `govulncheck` for known vulnerabilities.
+- **Docker image** (`.github/workflows/docker.yml`): starts the whole stack with `docker compose` and waits until it is healthy, then builds the image for amd64 and arm64. On `main` it publishes `ghcr.io/abnormisdictum/odrerir:edge`; a version tag such as `v1.2.0` publishes `:1.2.0` and `:1.2`.
+
 ## Contributing
 
 There is no formal contribution process yet. Until there is, open an issue to propose an idea or report a problem.
