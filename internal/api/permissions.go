@@ -87,7 +87,7 @@ var roleNames = map[string][2]string{
 	workflow.RoleArtist:    {"Artists", "Upload music."},
 	workflow.RoleEditor:    {"Editors", "Review uploads at editor steps of the workflow."},
 	workflow.RoleModerator: {"Moderators", "Review uploads at moderation steps of the workflow."},
-	workflow.RoleListener:  {"Listeners", "Listen to published music."},
+	workflow.RoleListener:  {"Listeners", "Buy and listen to published music."},
 	workflow.RoleBot:       {"Bots", "Automated accounts (coming later)."},
 }
 

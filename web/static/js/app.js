@@ -11,6 +11,9 @@ import * as firstrun from "./views/firstrun.js";
 import * as files from "./views/files.js";
 import * as reviews from "./views/reviews.js";
 import * as runs from "./views/runs.js";
+import * as shop from "./views/store.js";
+import * as selling from "./views/selling.js";
+import * as billing from "./views/billing.js";
 
 export const state = { me: null };
 
@@ -39,11 +42,18 @@ const routes = {
   files: [files.page, (me) => Boolean(me.user.org_id)],
   reviews: [reviews.page, isReviewer],
   runs: [(parts, me) => runs.page(me.user.org_id), (me) => (me.features || []).includes("runs_view")],
+  store: [shop.page, (me) => has(me, "buy")],
+  purchases: [shop.purchases, (me) => Boolean(me.user.org_id)],
+  "test-checkout": [shop.testCheckout, (me) => Boolean(me.user.org_id)],
+  selling: [selling.page, (me) => has(me, "sell")],
+  sales: [(parts, me) => billing.sales(me.user.org_id), (me) => has(me, "books")],
+  books: [(parts, me) => billing.books(me.user.org_id), (me) => has(me, "books")],
   orgs: [org.page, (me, parts) => isSys(me) || (me.user.role === "org_admin" && me.user.org_id === parts[1])],
   system: [system.page, isSys],
 };
 
 function isSys(me) { return me.user.sysadmin; }
+function has(me, feature) { return Boolean(me.user.org_id) && (me.features || []).includes(feature); }
 function isReviewer(me) { return Boolean(me.user.org_id) && (me.user.roles || []).some((r) => r === "editor" || r === "moderator"); }
 
 async function route() {
@@ -89,6 +99,10 @@ function shell(me, parts, content) {
       link("#/", "Home"),
       me.user.org_id && link("#/files", "My files"),
       isReviewer(me) && link("#/reviews", "Reviews"),
+      has(me, "buy") && link("#/store", "Store"),
+      me.user.org_id && link("#/purchases", "My purchases"),
+      has(me, "sell") && link("#/selling", "Selling"),
+      me.user.role !== "org_admin" && has(me, "books") && [link("#/sales", "Sales"), link("#/books", "Books")],
       me.user.role !== "org_admin" && (me.features || []).includes("runs_view") && link("#/runs", "Workflow runs"),
       link("#/account", "Your account"),
       me.user.org_id && me.user.role === "org_admin" && [
@@ -97,6 +111,9 @@ function shell(me, parts, content) {
         link(`#/orgs/${me.user.org_id}/workflow`, "Upload workflow"),
         link(`#/orgs/${me.user.org_id}/permissions`, "Permissions"),
         link(`#/orgs/${me.user.org_id}/runs`, "Workflow runs"),
+        link(`#/orgs/${me.user.org_id}/store`, "Store settings"),
+        link(`#/orgs/${me.user.org_id}/sales`, "Sales"),
+        link(`#/orgs/${me.user.org_id}/books`, "Books"),
         link(`#/orgs/${me.user.org_id}/settings`, "Security policy"),
         link(`#/orgs/${me.user.org_id}/sso`, "Single sign-on"),
         link(`#/orgs/${me.user.org_id}/backup`, "Backup and restore"),

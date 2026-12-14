@@ -8,8 +8,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/abnormisdictum/odrerir/internal/keyservice"
+	"github.com/abnormisdictum/odrerir/internal/payments"
+	"github.com/abnormisdictum/odrerir/internal/payments/mollie"
+	"github.com/abnormisdictum/odrerir/internal/payments/paypal"
+	"github.com/abnormisdictum/odrerir/internal/payments/stripe"
+	"github.com/abnormisdictum/odrerir/internal/payments/testpay"
 	"github.com/abnormisdictum/odrerir/internal/permissions"
 	"github.com/abnormisdictum/odrerir/internal/ratelimit"
+	"github.com/abnormisdictum/odrerir/internal/safehttp"
 	"github.com/abnormisdictum/odrerir/internal/secretbox"
 	"github.com/abnormisdictum/odrerir/internal/sso"
 	"github.com/abnormisdictum/odrerir/internal/storage"
@@ -27,6 +34,8 @@ type API struct {
 	bundled   *storage.TargetConfig  // the backup store that ships with Odrerir, if any
 	server    atomic.Pointer[string] // the public address in use, e.g. https://music.example.org
 	bootstrap atomic.Bool            // true until the first sysadmin exists
+	pay       *payments.Registry     // payment provider plug-ins
+	keys      keyservice.Service     // gives buyers their track keys
 
 	generalLimit *ratelimit.Limiter // every request, per IP
 	authLimit    *ratelimit.Limiter // sign-in attempts, per IP
@@ -42,6 +51,8 @@ type Options struct {
 	TLS       *webtls.Manager
 	Bundled   *storage.TargetConfig // nil when no bundled backup store is set up
 	Bootstrap bool                  // true when no sysadmin exists yet
+	Payments  *payments.Registry    // nil for the standard providers
+	Keys      keyservice.Service    // nil until a key service is chosen
 }
 
 // New returns the API. Call Apply with the server settings before serving.
@@ -59,6 +70,16 @@ func New(o Options) *API {
 		chunkLimit:   ratelimit.New(2000, time.Millisecond), // about 64 MB/s
 	}
 	a.bootstrap.Store(o.Bootstrap)
+	a.pay, a.keys = o.Payments, o.Keys
+	if a.pay == nil {
+		// Provider APIs are reached only at public addresses.
+		client := safehttp.Client()
+		a.pay = payments.NewRegistry(
+			stripe.New(client, ""), paypal.New(client, ""), mollie.New(client, ""), testpay.New(o.Store, a.publicURL))
+	}
+	if a.keys == nil {
+		a.keys = keyservice.Waiting{}
+	}
 	none := ""
 	a.server.Store(&none)
 	return a
@@ -112,6 +133,26 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/reviews/{id}/chunks/{n}", a.full(a.reviewChunk))
 	m.Handle("POST /api/v1/reviews/{id}", a.full(a.decide))
 
+	// The store: listeners buy, artists sell.
+	m.Handle("GET /api/v1/store", a.feature(permissions.Buy, a.storeListings))
+	m.Handle("POST /api/v1/me/orders", a.feature(permissions.Buy, a.buy))
+	m.Handle("GET /api/v1/me/orders", a.full(a.myOrders))
+	m.Handle("GET /api/v1/me/orders/{id}", a.full(a.myOrder))
+	m.Handle("POST /api/v1/me/orders/{id}/check", a.full(a.checkOrder))
+	m.Handle("POST /api/v1/me/orders/{id}/test-checkout", a.full(a.answerTestCheckout))
+	m.Handle("GET /api/v1/me/library", a.full(a.myLibrary))
+	m.Handle("GET /api/v1/payment-providers", a.feature(permissions.Sell, a.listProviders))
+	m.Handle("GET /api/v1/me/payment-accounts", a.feature(permissions.Sell, a.listPaymentAccounts))
+	m.Handle("POST /api/v1/me/payment-accounts", a.feature(permissions.Sell, a.createPaymentAccount))
+	m.Handle("DELETE /api/v1/me/payment-accounts/{id}", a.feature(permissions.Sell, a.disablePaymentAccount))
+	m.Handle("GET /api/v1/me/tracks", a.feature(permissions.Sell, a.myTracks))
+	m.Handle("PUT /api/v1/me/tracks/{id}", a.feature(permissions.Sell, a.putListing))
+	m.Handle("GET /api/v1/me/sales", a.feature(permissions.Sell, a.mySales))
+	m.Handle("POST /api/v1/me/sales/{id}/refund", a.feature(permissions.Sell, a.refundOwnSale))
+	// Payment providers call this; it carries no session and is not trusted.
+	m.HandleFunc("POST /api/v1/pay/notify/{account}", a.paymentNotification)
+	m.HandleFunc("GET /pay/return/{id}", a.paymentReturn)
+
 	// Organization administration (org admins for their own org, and sysadmins).
 	m.Handle("GET /api/v1/orgs/{org}", a.orgAdmin(a.getOrg))
 	m.Handle("PATCH /api/v1/orgs/{org}", a.orgAdmin(a.patchOrg))
@@ -133,6 +174,16 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/orgs/{org}/users/{id}/access", a.orgAdmin(a.userAccess))
 	m.Handle("GET /api/v1/orgs/{org}/runs", a.orgFeature(permissions.RunsView, a.listRuns))
 	m.Handle("POST /api/v1/orgs/{org}/runs/{id}/rerun", a.orgFeature(permissions.RunsRerun, a.rerun))
+	m.Handle("GET /api/v1/orgs/{org}/billing", a.orgAdmin(a.getBilling))
+	m.Handle("PUT /api/v1/orgs/{org}/billing", a.orgAdmin(a.putBilling))
+	m.Handle("GET /api/v1/orgs/{org}/orders", a.orgFeature(permissions.Books, a.orgOrders))
+	m.Handle("POST /api/v1/orgs/{org}/orders/{id}/refund", a.orgFeature(permissions.Books, a.refundOrgOrder))
+	m.Handle("GET /api/v1/orgs/{org}/books", a.orgFeature(permissions.Books, a.books))
+	m.Handle("GET /api/v1/orgs/{org}/books/journal", a.orgFeature(permissions.Books, a.journal))
+	m.Handle("GET /api/v1/orgs/{org}/books/export", a.orgFeature(permissions.Books, a.exportJournal))
+	m.Handle("POST /api/v1/orgs/{org}/books/fee-payments", a.orgFeature(permissions.Books, a.recordFeePayment))
+	m.Handle("POST /api/v1/orgs/{org}/books/entries/{id}/reverse", a.orgFeature(permissions.Books, a.reverseEntry))
+	m.Handle("POST /api/v1/orgs/{org}/books/verify", a.orgFeature(permissions.Books, a.verifyBooks))
 	m.Handle("POST /api/v1/orgs/{org}/backup/export", a.orgAdmin(a.exportOrg))
 	m.Handle("POST /api/v1/orgs/{org}/backup/import", a.orgAdmin(a.importOrg))
 

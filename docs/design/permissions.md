@@ -15,7 +15,10 @@ Admins of the organization may always use every feature, since they can change t
 | Upload music | Artists allow |
 | See workflow runs | Editors and moderators allow |
 | Rerun workflows | Moderators allow |
-| Listen to published music | Listeners allow (takes effect with the store) |
+| Listen to published music | Listeners allow (takes effect with playback) |
+| Buy music | Listeners allow |
+| Sell music | Artists allow |
+| Sales and books | Nobody (admins only), until a group is allowed: for example an "Accountants" group |
 
 The server checks every request against these rules; a member without a feature gets "not found" from its endpoints, and the page hides it.
 

@@ -81,6 +81,7 @@ func serve() error {
 	go replication.Run(ctx, st, files, 30*time.Second)
 
 	go cleanup(ctx, st, a)
+	go a.CheckPayments(ctx, time.Minute)
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,

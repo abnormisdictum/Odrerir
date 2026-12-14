@@ -24,6 +24,9 @@ const (
 	RunsView  = "runs_view"  // see every workflow run of the organization
 	RunsRerun = "runs_rerun" // rerun failed or returned workflow runs
 	Listen    = "listen"     // listen to published music (with the store)
+	Buy       = "buy"        // buy music in the organization's store
+	Sell      = "sell"       // sell one's own published music
+	Books     = "books"      // see all sales and the books, record fee payments, refund
 )
 
 // A group's say on a feature.
@@ -44,7 +47,10 @@ var Features = []Feature{
 	{Upload, "Upload music", "Upload files into their own encrypted folder. They then go through the upload workflow."},
 	{RunsView, "See workflow runs", "See every upload's workflow run in this organization, with each step's result and reason."},
 	{RunsRerun, "Rerun workflows", "Rerun a failed or returned workflow run, after its problem is fixed."},
-	{Listen, "Listen to published music", "Takes effect when the store is built."},
+	{Listen, "Listen to published music", "Takes effect when playback is built."},
+	{Buy, "Buy music", "Buy tracks in the store. They pay on their payment provider's own page."},
+	{Sell, "Sell music", "Connect their own payment provider account and put their published tracks on sale."},
+	{Books, "Sales and books", "See every sale and the books, record platform fees artists paid, and refund sales."},
 }
 
 // FeatureName is a feature's display name.
@@ -75,6 +81,9 @@ func Default() Grants {
 		RunsView:  {workflow.RoleEditor: Allow, workflow.RoleModerator: Allow},
 		RunsRerun: {workflow.RoleModerator: Allow},
 		Listen:    {workflow.RoleListener: Allow},
+		Buy:       {workflow.RoleListener: Allow},
+		Sell:      {workflow.RoleArtist: Allow},
+		Books:     {},
 	}
 }
 
