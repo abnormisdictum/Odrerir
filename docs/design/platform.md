@@ -1,0 +1,85 @@
+# Platform foundation
+
+This document describes the server, database and web interface that everything else in Odrerir builds on: tenants, accounts, sign-in and administration. The music pipeline is in [security-and-delivery.md](security-and-delivery.md) and is not built yet.
+
+## 1. Shape
+
+| Part | What it is |
+|---|---|
+| Server | One Go binary (`cmd/odrerir`). It serves the REST API under `/api/v1` and the web interface, over HTTPS only. |
+| Web interface | Plain HTML, CSS and JavaScript modules in `web/static`, embedded in the binary. No framework, no build step, nothing loaded from other sites. |
+| Database | PostgreSQL 18. Two connection pools (read-write and read-only) so a replica can be added by setting one variable. |
+| Deployment | `compose.yaml`: a one-time secrets step, PostgreSQL, a one-time migration step, and the server. |
+
+Code is split into small packages that each do one job: `password` (Argon2id), `totp` (RFC 6238), `token` (random tokens and their hashes), `secretbox` (sealing secrets at rest), `certs`, `tlsconf`, `safehttp` (outbound calls that cannot reach internal addresses), `ratelimit`, `sso` (OpenID Connect), `store` (all SQL), `auth` (policy rules) and `api` (HTTP handlers).
+
+## 2. Tenants and roles
+
+- An **organization** is a tenant. Every member account belongs to exactly one organization; the database enforces it.
+- **System administrators** belong to no organization and manage all of them. They always use two-factor authentication, and they are never forced onto SSO, so they can repair a broken SSO setup.
+- **Organization administrators** manage their own organization only. Every organization route checks that the organization in the URL is the caller's own (or that the caller is a system administrator), and every query on tenant data includes the organization ID.
+- **Members** manage their own account.
+
+There is no public sign-up. Accounts are created by an administrator, who gets a one-time set-password link (valid 72 hours) to pass on. The token is in the URL fragment (`#/setup/...`), which browsers never send to the server, so it stays out of logs. The very first system administrator is created through a one-time link printed in the server log at first start.
+
+## 3. Sign-in
+
+- **Passwords:** Argon2id (64 MiB, 3 passes, 2 lanes), 12 to 256 characters, no composition rules (NIST SP 800-63B). At most four hashes run at once, so a flood of sign-ins cannot exhaust memory. Unknown emails take the same time as wrong passwords. Ten wrong passwords lock the account for 15 minutes; sign-in attempts are also rate-limited per address.
+- **Two-factor authentication:** TOTP with a 256-bit secret, sealed at rest. A code works only once, even across several servers (the last used time step is updated atomically). Ten single-use recovery codes of 80 bits each, stored as hashes. More than five wrong codes in a minute end the sign-in attempt.
+- **Single sign-on:** OpenID Connect authorization code flow with PKCE, state and nonce, one identity provider per organization. The client secret is write-only in the API and sealed at rest. People are matched by the provider's subject, then by verified email within the same organization; new people get a member account. The provider address is fetched through a client that refuses private and loopback addresses (SSRF protection).
+- **Sessions:** a 256-bit random token in a `__Host-` cookie (Secure, HttpOnly, SameSite=Strict); only its SHA3-256 hash is stored. One hour idle timeout, 12 hours at most. A session moves through stages (`mfa` → `full`, or `enroll` → `full`), and gets a new token at each step.
+
+### Forcing 2FA or SSO
+
+- A system administrator can require two-factor authentication for everyone. An organization administrator (or a system administrator) can require it for one organization, and can require SSO for one organization.
+- Policies apply **at once**, on the next request, not at the next sign-in: when 2FA becomes required, people without it are sent to set it up before they can do anything else; when SSO becomes required, password sessions end.
+- SSO can only be required once a provider is enabled and the admin has signed in through it once, so nobody locks their organization out by mistake.
+- People who sign in through SSO are not asked for a second code here: their identity provider is responsible for it.
+
+## 4. Protecting the API
+
+- Every request: per-address rate limit, a 64 KB body limit, JSON only, unknown fields refused.
+- Every state-changing request must come from the site's own origin (CSRF protection), on top of SameSite=Strict cookies.
+- Headers: a strict Content-Security-Policy (only this site's own scripts, styles and fonts, no inline code, Trusted Types so no HTML strings can reach the page), HSTS, no framing, no referrer, no caching of API responses.
+- The web interface never builds HTML from strings, so data cannot become markup.
+- Errors shown to people are generic; details go to the server log. The log records method, path, status and timing, never bodies, query strings or headers.
+- An append-only activity log records sign-ins, failures and every administrative change.
+
+## 5. Protecting the database
+
+- The server connects as `odrerir_app`, which can read and write rows but cannot change the schema, and can only add to the activity log, never change or delete it. Migrations run in a separate one-time step as the owner; the server never sees the owner password.
+- PostgreSQL accepts only TLS connections with SCRAM-SHA-256 passwords, and is on an internal Docker network with no route to the outside.
+- IDs are random UUIDs, so they cannot be guessed or counted.
+- Secrets in the database (TOTP seeds, SSO client secrets) are sealed with AES-256-GCM under a master key kept outside the database, and bound to their row so a sealed value cannot be copied to another account.
+
+## 6. Post-quantum protection
+
+The rule is: post-quantum or hybrid wherever a standard exists, 256-bit symmetric keys, and where no post-quantum standard exists, the strongest standard option, written down here.
+
+| Where | What we use | Post-quantum? |
+|---|---|---|
+| Browser to server, key exchange | TLS 1.3, X25519MLKEM768 only (hybrid ML-KEM-768) | Yes |
+| Server to PostgreSQL, key exchange | TLS 1.3, X25519MLKEM768 only | Yes |
+| Server to PostgreSQL, authentication | ML-DSA-65 key, pinned certificate | Yes |
+| TLS encryption (both links) | AES-256-GCM or ChaCha20-Poly1305 only | Yes (256-bit keys) |
+| Secrets at rest | AES-256-GCM | Yes (256-bit key) |
+| Token hashes | SHA3-256 | Yes |
+| Passwords | Argon2id | No standard exists; memory-hard hashing is the best option, and quantum search gives at most a square-root speed-up |
+| Browser to server, authentication | ECDSA P-384 certificate | **No.** Browsers do not accept ML-DSA certificates yet |
+| TOTP codes | HMAC-SHA1 with a 256-bit secret | Authenticator apps only support HMAC-SHA1; HMAC does not rely on SHA-1's collision resistance |
+| Server to identity provider | TLS; hybrid post-quantum offered first | Only if the provider supports it |
+| Identity provider's ID tokens | RSA or ECDSA, chosen by the provider | **No.** Not under our control |
+
+Notes:
+
+- Older browsers without ML-KEM cannot connect. Setting `ODRERIR_TLS_PQ_ONLY=false` lets them in with classical X25519, at the cost of post-quantum protection for them.
+- Go does not let programs pick TLS 1.3 cipher suites and prefers AES-128-GCM. We change Go's internal preference list, which the Go team keeps reachable for this purpose (`internal/tlsconf/ciphers.go`); a test fails if a future Go release stops honouring it.
+- The PostgreSQL certificate's own signature is ECDSA from a throw-away key, because Go 1.27 does not yet advertise ML-DSA for certificate signatures and OpenSSL then refuses the certificate. That signature carries no trust: the server pins the exact certificate, and the handshake is authenticated with its ML-DSA-65 key.
+- Go 1.27 has ML-DSA in its standard library (`crypto/mldsa`), which answers open question 7 of the delivery design.
+
+## 7. Not done yet
+
+- Object storage (S3-compatible) is chosen but not wired in: nothing stores files yet. It arrives with the upload pipeline.
+- No email: set-password links are shown to the administrator to pass on.
+- Passkeys (WebAuthn) are not offered yet.
+- Rate limits are kept per server; with several servers each keeps its own (account lockout is in the database and is shared).

@@ -1,0 +1,136 @@
+# Odrerir: run everything with `docker compose up -d`.
+# See README.md for settings. Nothing here needs editing for a local trial.
+name: odrerir
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  # Creates passwords, the master key and certificates on first run only.
+  secrets:
+    build: .
+    image: odrerir:latest
+    user: "0:0" # needed once, to give each file to the container that uses it
+    command: ["init-secrets", "-dir", "/secrets", "-db-host", "postgres", "-public-hosts", "${ODRERIR_HOSTNAMES:-localhost,127.0.0.1}"]
+    volumes:
+      - secrets:/secrets
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  postgres:
+    image: postgres:18
+    depends_on:
+      secrets: { condition: service_completed_successfully }
+    environment:
+      POSTGRES_USER: odrerir_owner
+      POSTGRES_DB: odrerir
+      POSTGRES_PASSWORD_FILE: /run/pg/owner_password
+      POSTGRES_INITDB_ARGS: "--auth=scram-sha-256 --data-checksums"
+    # TLS 1.3 only, post-quantum key exchange only, ML-DSA certificate,
+    # TLS-only password logins (see pg_hba.conf written by `secrets`).
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/pg/server.crt
+      - -c
+      - ssl_key_file=/run/pg/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.3
+      - -c
+      - ssl_groups=X25519MLKEM768
+      - -c
+      - hba_file=/run/pg/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - log_connections=on
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - type: volume
+        source: secrets
+        target: /run/pg
+        read_only: true
+        volume: { subpath: postgres }
+    networks: [db]
+    shm_size: 128mb
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "odrerir_owner", "-d", "odrerir"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Applies database migrations as the owner, then exits. The web server
+  # never sees the owner password.
+  migrate:
+    image: odrerir:latest
+    depends_on:
+      postgres: { condition: service_healthy }
+    command: ["migrate"]
+    environment:
+      ODRERIR_DB_OWNER_URL: postgres://odrerir_owner@postgres:5432/odrerir
+      ODRERIR_DB_CA_FILE: /run/odrerir/db.crt
+      ODRERIR_DB_OWNER_PASSWORD_FILE: /run/odrerir/owner_password
+      ODRERIR_DB_APP_PASSWORD_FILE: /run/odrerir/app_password
+    volumes:
+      - type: volume
+        source: secrets
+        target: /run/odrerir
+        read_only: true
+        volume: { subpath: migrate }
+    networks: [db]
+    <<: *hardening
+    restart: "no"
+
+  app:
+    image: odrerir:latest
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    command: ["serve"]
+    environment:
+      ODRERIR_PUBLIC_URL: ${ODRERIR_PUBLIC_URL:-https://localhost:8443}
+      ODRERIR_TLS_PQ_ONLY: ${ODRERIR_TLS_PQ_ONLY:-true}
+      ODRERIR_TLS_CERT_FILE: ${ODRERIR_TLS_CERT_FILE:-/run/odrerir/tls.crt}
+      ODRERIR_TLS_KEY_FILE: ${ODRERIR_TLS_KEY_FILE:-/run/odrerir/tls.key}
+      ODRERIR_DB_URL: postgres://odrerir_app@postgres:5432/odrerir
+      # To add a read replica later, point this at it:
+      ODRERIR_DB_READ_URL: ${ODRERIR_DB_READ_URL:-}
+      ODRERIR_DB_CA_FILE: /run/odrerir/db.crt
+      ODRERIR_DB_PASSWORD_FILE: /run/odrerir/db_password
+      ODRERIR_MASTER_KEY_FILE: /run/odrerir/master.key
+    ports:
+      - "${ODRERIR_PORT:-8443}:8443"
+    volumes:
+      - type: volume
+        source: secrets
+        target: /run/odrerir
+        read_only: true
+        volume: { subpath: app }
+      # For Let's Encrypt (ODRERIR_ACME_DOMAIN), also add:
+      # - acme:/var/lib/odrerir/acme
+      # and an "acme:" entry under volumes at the end of this file.
+    networks: [db, web]
+    <<: *hardening
+    healthcheck:
+      test: ["CMD", "/odrerir", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+networks:
+  db:
+    internal: true # the database is never reachable from outside
+  web: {}
+
+volumes:
+  pgdata:
+  secrets:

@@ -1,0 +1,197 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/abnormisdictum/odrerir/internal/auth"
+	"github.com/abnormisdictum/odrerir/internal/store"
+)
+
+// setupURL is the link a new user opens to choose a password. The token
+// is in the fragment (#), which browsers never send to the server or in
+// Referer headers, so it stays out of logs.
+func (a *API) setupURL(tok string) string { return a.publicURL.String() + "/#/setup/" + tok }
+
+func (a *API) getOrg(w http.ResponseWriter, r *http.Request, c *store.Context) {
+	org, err := a.store.OrgByID(r.Context(), r.PathValue("org"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(w, http.StatusNotFound, "Not found.")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, org)
+}
+
+// patchOrg changes the name and the force-2FA / force-SSO policies.
+func (a *API) patchOrg(w http.ResponseWriter, r *http.Request, c *store.Context) {
+	var in struct {
+		Name       *string
+		RequireMFA *bool `json:"require_mfa"`
+		RequireSSO *bool `json:"require_sso"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	org, err := a.store.OrgByID(r.Context(), r.PathValue("org"))
+	if err != nil {
+		fail(w, http.StatusNotFound, "Not found.")
+		return
+	}
+	if in.Name != nil {
+		var ok bool
+		if org.Name, ok = cleanName(*in.Name, true); !ok {
+			fail(w, http.StatusBadRequest, "Enter a name of up to 200 characters.")
+			return
+		}
+	}
+	if in.RequireMFA != nil {
+		org.RequireMFA = *in.RequireMFA
+	}
+	if in.RequireSSO != nil {
+		org.RequireSSO = *in.RequireSSO
+	}
+	if org.RequireSSO {
+		p, err := a.store.SSOProviderFor(r.Context(), org.ID)
+		if err != nil || !p.Enabled {
+			fail(w, http.StatusBadRequest, "Set up and enable single sign-on before requiring it.")
+			return
+		}
+		if !auth.IsSysadmin(c) && !c.Session.ViaSSO {
+			// Prove SSO works for you before locking passwords out.
+			fail(w, http.StatusBadRequest, "Sign in once with single sign-on before requiring it, so you know it works.")
+			return
+		}
+	}
+	if err := a.store.UpdateOrg(r.Context(), org.ID, org.Name, org.RequireMFA, org.RequireSSO); err != nil {
+		internal(w, r, err)
+		return
+	}
+	a.audit(r, &org.ID, &c.User.ID, "org.updated", org.Slug)
+	writeJSON(w, http.StatusOK, org)
+}
+
+func (a *API) listUsers(w http.ResponseWriter, r *http.Request, c *store.Context) {
+	users, err := a.store.ListUsers(r.Context(), r.PathValue("org"))
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": users})
+}
+
+// createUser adds an account to the organization and returns a set-password link.
+func (a *API) createUser(w http.ResponseWriter, r *http.Request, c *store.Context) {
+	var in struct{ Email, Name, Role string }
+	if !decode(w, r, &in) {
+		return
+	}
+	orgID := r.PathValue("org")
+	email := normEmail(in.Email)
+	name, okName := cleanName(in.Name, false)
+	if email == "" || !okName || !auth.ValidOrgRole(in.Role) {
+		fail(w, http.StatusBadRequest, "Enter a valid email address, name and role.")
+		return
+	}
+	u, err := a.store.CreateUser(r.Context(), &orgID, in.Role, email, name)
+	if errors.Is(err, store.ErrConflict) {
+		fail(w, http.StatusConflict, "An account with this email already exists.")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	a.audit(r, &orgID, &c.User.ID, "user.created", email+" as "+in.Role)
+	a.respondWithSetupLink(w, r, u)
+}
+
+func (a *API) respondWithSetupLink(w http.ResponseWriter, r *http.Request, u *store.User) {
+	tok, err := a.store.CreateSetupToken(r.Context(), u.ID)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": u, "setup_url": a.setupURL(tok)})
+}
+
+// patchUser changes a member's role or disables them.
+func (a *API) patchUser(w http.ResponseWriter, r *http.Request, c *store.Context) {
+	var in struct {
+		Role     *string
+		Disabled *bool
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	orgID, id := r.PathValue("org"), r.PathValue("id")
+	if id == c.User.ID {
+		fail(w, http.StatusBadRequest, "You cannot change your own role or disable yourself.")
+		return
+	}
+	u, err := a.store.UserInOrg(r.Context(), orgID, id)
+	if err != nil {
+		fail(w, http.StatusNotFound, "Not found.")
+		return
+	}
+	if in.Role != nil {
+		if !auth.ValidOrgRole(*in.Role) {
+			fail(w, http.StatusBadRequest, "Unknown role.")
+			return
+		}
+		u.Role = *in.Role
+	}
+	if in.Disabled != nil {
+		u.Disabled = *in.Disabled
+	}
+	if err := a.store.UpdateUser(r.Context(), orgID, id, u.Role, u.Disabled); err != nil {
+		internal(w, r, err)
+		return
+	}
+	if u.Disabled {
+		a.store.DeleteUserSessions(r.Context(), id, "")
+	}
+	a.audit(r, &orgID, &c.User.ID, "user.updated", u.Email)
+	writeJSON(w, http.StatusOK, u)
+}
+
+// resetPassword signs the user out everywhere and makes a new set-password link.
+func (a *API) resetPassword(w http.ResponseWriter, r *http.Request, c *store.Context) {
+	orgID := r.PathValue("org")
+	u, err := a.store.UserInOrg(r.Context(), orgID, r.PathValue("id"))
+	if err != nil {
+		fail(w, http.StatusNotFound, "Not found.")
+		return
+	}
+	a.store.DeleteUserSessions(r.Context(), u.ID, "")
+	a.audit(r, &orgID, &c.User.ID, "user.reset_password", u.Email)
+	a.respondWithSetupLink(w, r, u)
+}
+
+// resetMFA removes a member's two-factor authentication (lost phone).
+func (a *API) resetMFA(w http.ResponseWriter, r *http.Request, c *store.Context) {
+	orgID := r.PathValue("org")
+	u, err := a.store.UserInOrg(r.Context(), orgID, r.PathValue("id"))
+	if err != nil {
+		fail(w, http.StatusNotFound, "Not found.")
+		return
+	}
+	if err := a.store.ClearTOTP(r.Context(), u.ID); err != nil {
+		internal(w, r, err)
+		return
+	}
+	a.store.DeleteUserSessions(r.Context(), u.ID, "")
+	a.audit(r, &orgID, &c.User.ID, "user.reset_mfa", u.Email)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *API) orgAudit(w http.ResponseWriter, r *http.Request, c *store.Context) {
+	org := r.PathValue("org")
+	events, err := a.store.ListAudit(r.Context(), &org, 200)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": events})
+}

@@ -1,0 +1,115 @@
+// Router and page shell. Routes live in the URL fragment (#/...), so
+// tokens in links (#/setup/...) never reach the server or its logs.
+import { h, mount } from "./dom.js";
+import { get, post } from "./api.js";
+import { apply } from "./theme.js";
+import * as authViews from "./views/auth.js";
+import * as account from "./views/account.js";
+import * as org from "./views/org.js";
+import * as system from "./views/system.js";
+
+export const state = { me: null };
+
+// loadMe fetches the signed-in user, or null.
+export async function loadMe() {
+  try {
+    state.me = await get("/me");
+    apply(state.me.user.theme, state.me.user.accent);
+  } catch {
+    state.me = null;
+  }
+  return state.me;
+}
+
+// Pages that work without being signed in.
+const publicRoutes = {
+  login: authViews.login,
+  setup: authViews.setup,
+  bootstrap: authViews.bootstrap,
+};
+
+// Pages for signed-in users: [render, who may see it].
+const routes = {
+  "": [home, () => true],
+  account: [account.page, () => true],
+  orgs: [org.page, (me, parts) => isSys(me) || (me.user.role === "org_admin" && me.user.org_id === parts[1])],
+  system: [system.page, isSys],
+};
+
+function isSys(me) { return me.user.role === "sysadmin"; }
+
+async function route() {
+  const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
+  const parts = path.split("/");
+  const params = new URLSearchParams(query || "");
+
+  if (publicRoutes[parts[0]]) return publicRoutes[parts[0]](parts, params);
+
+  const me = state.me || (await loadMe());
+  if (!me) return go("#/login");
+  if (me.stage === "mfa") return authViews.mfa();
+  if (me.stage === "enroll") return authViews.enroll();
+
+  const r = routes[parts[0]];
+  if (!r || !r[1](me, parts)) return go("#/");
+  mount(shell(me, parts, await r[0](parts, me)));
+}
+
+export function go(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
+}
+
+// shell is the signed-in layout: navigation plus the page.
+function shell(me, parts, content) {
+  const here = "#/" + parts.join("/");
+  const link = (href, label) => h("a", { class: "item", href, "aria-current": here === href ? "page" : null }, label);
+  const nav = h("nav", { class: "nav", "aria-label": "Main" },
+    h("div", { class: "nav-head" },
+      h("a", { class: "brand", href: "#/" }, h("span", { class: "brand-mark", "aria-hidden": "true" }), h("span", { class: "brand-name" }, "Odrerir")),
+      h("button", { class: "btn secondary small nav-toggle", type: "button", "aria-expanded": "false",
+        onclick: (e) => { const open = nav.classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", open); } }, "Menu")),
+    h("div", { class: "links" },
+      link("#/", "Home"),
+      link("#/account", "Your account"),
+      me.user.org_id && me.user.role === "org_admin" && [
+        h("p", { class: "label section" }, me.org_name || "Organization"),
+        link(`#/orgs/${me.user.org_id}/users`, "People"),
+        link(`#/orgs/${me.user.org_id}/settings`, "Security policy"),
+        link(`#/orgs/${me.user.org_id}/sso`, "Single sign-on"),
+        link(`#/orgs/${me.user.org_id}/audit`, "Activity log"),
+      ],
+      isSys(me) && [
+        h("p", { class: "label section" }, "System"),
+        link("#/system/orgs", "Organizations"),
+        link("#/system/admins", "System admins"),
+        link("#/system/settings", "Security policy"),
+        link("#/system/audit", "Activity log"),
+      ],
+      h("div", { class: "spacer" }),
+      h("p", { class: "small muted" }, me.user.email),
+      h("button", { class: "btn secondary small", type: "button", onclick: logout }, "Sign out")));
+  return h("div", { class: "shell" }, nav, h("main", { id: "main" }, content));
+}
+
+export async function logout() {
+  try { await post("/auth/logout"); } catch { /* already signed out */ }
+  state.me = null;
+  go("#/login");
+}
+
+function home(parts, me) {
+  const roleName = { sysadmin: "system administrator", org_admin: "organization administrator", user: "member" }[me.user.role];
+  return [
+    h("p", { class: "label" }, "By the people, for the listeners, of the artists."),
+    h("h1", {}, me.user.name ? `Welcome, ${me.user.name}` : "Welcome"),
+    h("p", { class: "muted" }, `You are signed in as a ${roleName}${me.org_name ? " of " + me.org_name : ""}.`),
+    h("div", { class: "card stack" },
+      h("h2", {}, "Your security"),
+      h("p", {}, me.user.mfa ? "Two-factor authentication is on." : "Two-factor authentication is off. Turning it on protects your account if your password leaks."),
+      h("a", { class: "btn", href: "#/account" }, me.user.mfa ? "Manage your account" : "Turn on two-factor authentication")),
+  ];
+}
+
+window.addEventListener("hashchange", route);
+route();
