@@ -16,7 +16,44 @@ func (a *API) getMe(w http.ResponseWriter, r *http.Request, c *store.Context) {
 		"stage":        c.Session.Stage,
 		"mfa_required": auth.MFARequired(c),
 		"via_sso":      c.Session.ViaSSO,
+		// Which guided setups this person still has to go through.
+		"setup": map[string]bool{
+			"user":   !c.User.SetupDone,
+			"org":    c.User.Role == store.RoleOrgAdmin && !c.OrgSetupDone,
+			"system": auth.IsSysadmin(c) && !c.SysSetupDone,
+		},
 	})
+}
+
+// finishSetup records that the caller finished a guided setup: their own,
+// their organization's (org admins) or the platform's (system admins).
+func (a *API) finishSetup(w http.ResponseWriter, r *http.Request, c *store.Context) {
+	var err error
+	switch r.PathValue("what") {
+	case "user":
+		err = a.store.SetUserSetupDone(r.Context(), c.User.ID)
+	case "org":
+		if c.User.Role != store.RoleOrgAdmin || c.User.OrgID == nil {
+			fail(w, http.StatusForbidden, "Only an organization admin can finish the organization's setup.")
+			return
+		}
+		err = a.store.SetOrgSetupDone(r.Context(), *c.User.OrgID)
+	case "system":
+		if !auth.IsSysadmin(c) {
+			fail(w, http.StatusForbidden, "Only a system administrator can finish the platform setup.")
+			return
+		}
+		err = a.store.SetSystemSetupDone(r.Context())
+	default:
+		fail(w, http.StatusNotFound, "Not found.")
+		return
+	}
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	a.audit(r, c.User.OrgID, &c.User.ID, "setup.done."+r.PathValue("what"), "")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (a *API) patchMe(w http.ResponseWriter, r *http.Request, c *store.Context) {

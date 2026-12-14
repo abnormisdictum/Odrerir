@@ -44,7 +44,7 @@ func securityHeaders(next http.Handler) http.Handler {
 // Browsers always send Origin on POST, PUT, PATCH and DELETE.
 func (a *API) sameOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") != a.origin {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !a.allowedOrigin(r.Header.Get("Origin")) {
 			fail(w, http.StatusForbidden, "Cross-site request refused.")
 			return
 		}

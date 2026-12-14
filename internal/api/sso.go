@@ -154,63 +154,69 @@ func (a *API) ssoUser(ctx context.Context, orgID string, id *sso.Identity) (*sto
 func (a *API) getSSO(w http.ResponseWriter, r *http.Request, c *store.Context) {
 	p, err := a.store.SSOProviderFor(r.Context(), r.PathValue("org"))
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusOK, map[string]any{"configured": false, "redirect_url": a.publicURL.String() + "/api/v1/auth/sso/callback"})
+		writeJSON(w, http.StatusOK, map[string]any{"configured": false, "redirect_url": a.ssoRedirectURL()})
 		return
 	} else if err != nil {
 		internal(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "provider": p,
-		"redirect_url": a.publicURL.String() + "/api/v1/auth/sso/callback"})
+		"redirect_url": a.ssoRedirectURL()})
 }
 
 // putSSO saves the identity provider. The client secret is write-only:
 // it is sealed at rest and never sent back.
 func (a *API) putSSO(w http.ResponseWriter, r *http.Request, c *store.Context) {
-	var in struct {
-		Issuer       string
-		ClientID     string `json:"client_id"`
-		ClientSecret string `json:"client_secret"` // empty keeps the stored one
-		Enabled      bool
-	}
+	var in ssoInput
 	if !decode(w, r, &in) {
 		return
 	}
-	orgID := r.PathValue("org")
+	if err := a.saveSSO(r, c, r.PathValue("org"), in); err != nil {
+		failErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// ssoInput is an organization's identity provider settings.
+type ssoInput struct {
+	Issuer       string `json:"issuer" yaml:"issuer"`
+	ClientID     string `json:"client_id" yaml:"client_id"`
+	ClientSecret string `json:"client_secret" yaml:"-"` // empty keeps the stored one
+	Enabled      bool   `json:"enabled" yaml:"enabled"`
+}
+
+// saveSSO checks and saves an organization's identity provider.
+func (a *API) saveSSO(r *http.Request, c *store.Context, orgID string, in ssoInput) error {
 	in.Issuer = strings.TrimRight(strings.TrimSpace(in.Issuer), "/")
 	u, err := url.Parse(in.Issuer)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(in.Issuer) > 500 ||
 		in.ClientID == "" || len(in.ClientID) > 500 || len(in.ClientSecret) > 2000 {
-		fail(w, http.StatusBadRequest, "Enter the provider's https:// issuer address, client ID and client secret.")
-		return
+		return userError("Enter the provider's https:// issuer address, client ID and client secret.")
 	}
 	var sealed []byte
 	if in.ClientSecret != "" {
 		sealed = a.box.Seal([]byte(in.ClientSecret), ssoContext(orgID))
 	} else if _, err := a.store.SSOProviderFor(r.Context(), orgID); err != nil {
-		fail(w, http.StatusBadRequest, "Enter the client secret.")
-		return
+		return userError("Enter the client secret.")
 	}
 	if in.Enabled {
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		if err := a.sso.Check(ctx, in.Issuer); err != nil {
 			slog.Warn("sso discovery failed", "issuer", in.Issuer, "err", err)
-			fail(w, http.StatusBadRequest, "Could not reach the provider's discovery document at that issuer address.")
-			return
+			return userError("Could not reach the provider's discovery document at that issuer address.")
 		}
 	}
 	if !in.Enabled {
 		org, err := a.store.OrgByID(r.Context(), orgID)
 		if err == nil && org.RequireSSO {
-			fail(w, http.StatusBadRequest, "Turn off \"require single sign-on\" before disabling the provider.")
-			return
+			return userError("Turn off \"require single sign-on\" before disabling the provider.")
 		}
 	}
 	if err := a.store.PutSSOProvider(r.Context(), orgID, in.Issuer, in.ClientID, sealed, in.Enabled); err != nil {
-		internal(w, r, err)
-		return
+		return err
 	}
 	a.audit(r, &orgID, &c.User.ID, "sso.updated", in.Issuer)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	return nil
 }

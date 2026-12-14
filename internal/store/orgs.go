@@ -17,13 +17,14 @@ type Org struct {
 	Replicate  bool      `json:"replicate"` // keep a copy of files in the backup store
 	Disabled   bool      `json:"disabled"`
 	CreatedAt  time.Time `json:"created_at"`
+	SetupDone  bool      `json:"setup_done"` // finished the guided setup
 }
 
-const orgCols = "id, slug, name, require_mfa, require_sso, replicate, disabled, created_at"
+const orgCols = "id, slug, name, require_mfa, require_sso, replicate, disabled, created_at, setup_done"
 
 func scanOrg(row pgx.Row) (*Org, error) {
 	var o Org
-	if err := row.Scan(&o.ID, &o.Slug, &o.Name, &o.RequireMFA, &o.RequireSSO, &o.Replicate, &o.Disabled, &o.CreatedAt); err != nil {
+	if err := row.Scan(&o.ID, &o.Slug, &o.Name, &o.RequireMFA, &o.RequireSSO, &o.Replicate, &o.Disabled, &o.CreatedAt, &o.SetupDone); err != nil {
 		return nil, mapErr(err)
 	}
 	return &o, nil

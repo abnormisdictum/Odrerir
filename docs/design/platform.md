@@ -20,7 +20,7 @@ Code is split into small packages that each do one job: `password` (Argon2id), `
 - **Organization administrators** manage their own organization only. Every organization route checks that the organization in the URL is the caller's own (or that the caller is a system administrator), and every query on tenant data includes the organization ID.
 - **Members** manage their own account.
 
-There is no public sign-up. Accounts are created by an administrator, who gets a one-time set-password link (valid 72 hours) to pass on. The token is in the URL fragment (`#/setup/...`), which browsers never send to the server, so it stays out of logs. The very first system administrator is created through a one-time link printed in the server log at first start.
+There is no public sign-up. Accounts are created by an administrator, who gets a one-time set-password link (valid 72 hours) to pass on. The token is in the URL fragment (`#/setup/...`), which browsers never send to the server, so it stays out of logs. The very first system administrator is created on the welcome page of a new server. As the project owner chose (14 December 2026), this needs no setup code: whoever opens a new server first creates the account. The database allows only one first administrator, so two people racing cannot both get one, and the server log and README say to finish this step right away.
 
 ## 3. Sign-in
 
@@ -72,12 +72,23 @@ The rule is: post-quantum or hybrid wherever a standard exists, 256-bit symmetri
 
 Notes:
 
-- Older browsers without ML-KEM cannot connect. Setting `ODRERIR_TLS_PQ_ONLY=false` lets them in with classical X25519, at the cost of post-quantum protection for them.
+- Older browsers without ML-KEM cannot connect. Turning off "Post-quantum protection only" in Server settings lets them in with classical X25519, at the cost of post-quantum protection for them.
 - Go does not let programs pick TLS 1.3 cipher suites and prefers AES-128-GCM. We change Go's internal preference list, which the Go team keeps reachable for this purpose (`internal/tlsconf/ciphers.go`); a test fails if a future Go release stops honouring it.
 - The PostgreSQL certificate's own signature is ECDSA from a throw-away key, because Go 1.27 does not yet advertise ML-DSA for certificate signatures and OpenSSL then refuses the certificate. That signature carries no trust: the server pins the exact certificate, and the handshake is authenticated with its ML-DSA-65 key.
 - Go 1.27 has ML-DSA in its standard library (`crypto/mldsa`), which answers open question 7 of the delivery design.
 
-## 7. Not done yet
+## 7. Settings and guided setup
+
+Everything an administrator decides is set in the web interface and kept in the database, so nothing needs a command line or a file edit.
+
+- **Server settings** (web address, certificate source, post-quantum switch, backup store) are one JSON document in `server_settings`, sealed with the master key because it can hold a private key and storage keys. Changes apply at once: the TLS configuration is swapped for the next handshake (`internal/webtls`), and the backup store and web address are swapped in memory (`api.Apply`).
+- **Certificates:** the server makes its own certificate (ECDSA P-384) for its address plus localhost; Let's Encrypt certificates and account keys are cached in the database too (`cert_cache`, sealed). Names other than the public address always get the self-made certificate, and the API accepts requests from localhost as well as the public address, so a wrong address or certificate can be repaired on the server's own machine.
+- If saved settings cannot be applied at start (for example a broken uploaded certificate), the server starts with the defaults and logs why, instead of locking everyone out.
+- **Guided setup:** each person, organization and the platform has a `setup_done` flag. Until it is set, the web interface shows the matching guided setup (the person's own first, then the platform's or the organization's). The steps reuse the cards of the normal settings pages, so each setting has one code path and one set of checks.
+- **Settings backups** are YAML files (`internal/backup`). Secrets are only included with a passphrase, sealed with AES-256-GCM under an Argon2id key (64 MiB, 3 passes). Restoring runs every part through the same checks as the settings pages, and stops at the first problem, saying what was already applied. Organizations are matched by short name; a backup holds no accounts.
+- What stays in the environment: the port, database connection details (made by `init-secrets`) and an optional read replica, because they are about the machine, not about Odrerir.
+
+## 8. Not done yet
 
 - Object storage (SeaweedFS) is wired in with optional backup copies and failover (see [storage.md](storage.md)), but nothing uploads files yet. That arrives with the upload pipeline.
 - No email: set-password links are shown to the administrator to pass on.

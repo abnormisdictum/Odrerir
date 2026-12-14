@@ -18,7 +18,7 @@ export async function page() {
   ];
 }
 
-function profileCard(me) {
+export function profileCard(me) {
   return h("section", { class: "card" },
     h("h2", {}, "Profile"),
     form([
@@ -31,7 +31,7 @@ function profileCard(me) {
     }));
 }
 
-function appearanceCard(me) {
+export function appearanceCard(me) {
   const save = async (change) => {
     Object.assign(me.user, change);
     apply(me.user.theme, me.user.accent);
@@ -73,7 +73,7 @@ function passwordCard() {
     }));
 }
 
-function mfaCard(me) {
+export function mfaCard(me) {
   const body = h("div", { class: "stack" });
   const card = h("section", { class: "card stack" }, h("h2", {}, "Two-factor authentication"), body);
   const render = () => {

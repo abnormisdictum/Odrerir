@@ -4,7 +4,6 @@ package api
 import (
 	"io/fs"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/abnormisdictum/odrerir/internal/sso"
 	"github.com/abnormisdictum/odrerir/internal/storage"
 	"github.com/abnormisdictum/odrerir/internal/store"
+	"github.com/abnormisdictum/odrerir/internal/webtls"
 )
 
 // API holds what the handlers share.
@@ -22,29 +22,42 @@ type API struct {
 	box       *secretbox.Box
 	sso       *sso.Client
 	storage   *storage.Storage
-	publicURL *url.URL
-	origin    string
-	bootstrap atomic.Pointer[string] // one-time token to create the first sysadmin; "" once used
+	tls       *webtls.Manager
+	bundled   *storage.TargetConfig  // the backup store that ships with Odrerir, if any
+	server    atomic.Pointer[string] // the public address in use, e.g. https://music.example.org
+	bootstrap atomic.Bool            // true until the first sysadmin exists
 
 	generalLimit *ratelimit.Limiter // every request, per IP
 	authLimit    *ratelimit.Limiter // sign-in attempts, per IP
 	mfaLimit     *ratelimit.Limiter // second-factor attempts, per session
 }
 
-// New returns the API. bootstrapToken is "" when a sysadmin already exists.
-func New(st *store.Store, box *secretbox.Box, files *storage.Storage, publicURL *url.URL, bootstrapToken string) *API {
+// Options are what the API is built from.
+type Options struct {
+	Store     *store.Store
+	Box       *secretbox.Box
+	Files     *storage.Storage
+	TLS       *webtls.Manager
+	Bundled   *storage.TargetConfig // nil when no bundled backup store is set up
+	Bootstrap bool                  // true when no sysadmin exists yet
+}
+
+// New returns the API. Call Apply with the server settings before serving.
+func New(o Options) *API {
 	a := &API{
-		storage:      files,
-		store:        st,
-		box:          box,
-		sso:          sso.New(publicURL.String() + "/api/v1/auth/sso/callback"),
-		publicURL:    publicURL,
-		origin:       publicURL.Scheme + "://" + publicURL.Host,
+		storage:      o.Files,
+		store:        o.Store,
+		box:          o.Box,
+		tls:          o.TLS,
+		bundled:      o.Bundled,
+		sso:          sso.New(""),
 		generalLimit: ratelimit.New(300, 200*time.Millisecond),
 		authLimit:    ratelimit.New(10, 30*time.Second),
 		mfaLimit:     ratelimit.New(5, time.Minute),
 	}
-	a.bootstrap.Store(&bootstrapToken)
+	a.bootstrap.Store(o.Bootstrap)
+	none := ""
+	a.server.Store(&none)
 	return a
 }
 
@@ -76,6 +89,7 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("POST /api/v1/me/mfa/recovery-codes", a.full(a.newRecoveryCodes))
 	m.Handle("GET /api/v1/me/sessions", a.full(a.listSessions))
 	m.Handle("DELETE /api/v1/me/sessions/{id}", a.full(a.deleteSession))
+	m.Handle("POST /api/v1/me/setup-done/{what}", a.full(a.finishSetup))
 
 	// Organization administration (org admins for their own org, and sysadmins).
 	m.Handle("GET /api/v1/orgs/{org}", a.orgAdmin(a.getOrg))
@@ -88,6 +102,8 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/orgs/{org}/sso", a.orgAdmin(a.getSSO))
 	m.Handle("PUT /api/v1/orgs/{org}/sso", a.orgAdmin(a.putSSO))
 	m.Handle("GET /api/v1/orgs/{org}/audit", a.orgAdmin(a.orgAudit))
+	m.Handle("POST /api/v1/orgs/{org}/backup/export", a.orgAdmin(a.exportOrg))
+	m.Handle("POST /api/v1/orgs/{org}/backup/import", a.orgAdmin(a.importOrg))
 
 	// System administration.
 	m.Handle("GET /api/v1/orgs", a.sysadmin(a.listOrgs))
@@ -102,6 +118,10 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/system/audit", a.sysadmin(a.systemAudit))
 	m.Handle("GET /api/v1/system/storage", a.sysadmin(a.storageStatus))
 	m.Handle("POST /api/v1/system/storage/test", a.sysadmin(a.storageTest))
+	m.Handle("GET /api/v1/system/server", a.sysadmin(a.getServer))
+	m.Handle("PUT /api/v1/system/server", a.sysadmin(a.putServer))
+	m.Handle("POST /api/v1/system/backup/export", a.sysadmin(a.exportSystem))
+	m.Handle("POST /api/v1/system/backup/import", a.sysadmin(a.importSystem))
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "Not found.") })
 	m.Handle("/", staticFiles(static))
