@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 
+	"github.com/abnormisdictum/odrerir/internal/permissions"
 	"github.com/abnormisdictum/odrerir/internal/store"
 	"github.com/abnormisdictum/odrerir/internal/workflow"
 )
@@ -117,11 +117,6 @@ func (a *API) saveWorkflow(r *http.Request, c *store.Context, orgID string, data
 	return v, nil
 }
 
-// canUpload reports whether a member's roles let them upload.
-func canUpload(g workflow.Graph, roles []string) bool {
-	return slices.ContainsFunc(g.UploadStep().Roles, func(r string) bool { return slices.Contains(roles, r) })
-}
-
 // uploadRules tells the uploader's browser what the workflow allows, so it
 // can refuse a file before encrypting it.
 func (a *API) uploadRules(w http.ResponseWriter, r *http.Request, c *store.Context) {
@@ -136,7 +131,7 @@ func (a *API) uploadRules(w http.ResponseWriter, r *http.Request, c *store.Conte
 	}
 	up := g.UploadStep()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"can_upload": canUpload(g, c.User.Roles), "uploader_roles": up.Roles,
-		"formats": up.Formats, "max_bytes": int64(up.MaxMB) << 20, "chunk_size": g.EncryptStep().ChunkKB << 10,
+		"can_upload": can(c, permissions.Upload),
+		"formats":    up.Formats, "max_bytes": int64(up.MaxMB) << 20, "chunk_size": g.EncryptStep().ChunkKB << 10,
 	})
 }

@@ -10,6 +10,7 @@ import * as system from "./views/system.js";
 import * as firstrun from "./views/firstrun.js";
 import * as files from "./views/files.js";
 import * as reviews from "./views/reviews.js";
+import * as runs from "./views/runs.js";
 
 export const state = { me: null };
 
@@ -37,6 +38,7 @@ const routes = {
   account: [account.page, () => true],
   files: [files.page, (me) => Boolean(me.user.org_id)],
   reviews: [reviews.page, isReviewer],
+  runs: [(parts, me) => runs.page(me.user.org_id), (me) => (me.features || []).includes("runs_view")],
   orgs: [org.page, (me, parts) => isSys(me) || (me.user.role === "org_admin" && me.user.org_id === parts[1])],
   system: [system.page, isSys],
 };
@@ -87,11 +89,14 @@ function shell(me, parts, content) {
       link("#/", "Home"),
       me.user.org_id && link("#/files", "My files"),
       isReviewer(me) && link("#/reviews", "Reviews"),
+      me.user.role !== "org_admin" && (me.features || []).includes("runs_view") && link("#/runs", "Workflow runs"),
       link("#/account", "Your account"),
       me.user.org_id && me.user.role === "org_admin" && [
         h("p", { class: "label section" }, me.org_name || "Organization"),
         link(`#/orgs/${me.user.org_id}/users`, "People"),
         link(`#/orgs/${me.user.org_id}/workflow`, "Upload workflow"),
+        link(`#/orgs/${me.user.org_id}/permissions`, "Permissions"),
+        link(`#/orgs/${me.user.org_id}/runs`, "Workflow runs"),
         link(`#/orgs/${me.user.org_id}/settings`, "Security policy"),
         link(`#/orgs/${me.user.org_id}/sso`, "Single sign-on"),
         link(`#/orgs/${me.user.org_id}/backup`, "Backup and restore"),

@@ -8,13 +8,15 @@ Admin access (`users.role`: member or admin) is separate from roles. A person ca
 
 | Role | What it does today |
 | --- | --- |
-| Artist | Uploads music (by default; the Upload step says which roles may upload). |
+| Artist | Uploads music (by default; see [permissions](permissions.md)). |
 | Editor | Reviews uploads at review steps done by editors. |
 | Moderator | Reviews uploads at review steps done by moderators. |
 | Listener | Reserved for listening to published music (store not built yet). |
 | Bot | Reserved for automated accounts (not built yet). |
 
 New members start as artists. An admin toggles roles with the chips in the People list.
+
+Who may use which feature (uploading, seeing and rerunning workflow runs) is set per group on the **Permissions** page; see [permissions and workflow runs](permissions.md).
 
 ## Steps
 
@@ -61,7 +63,7 @@ Limits of this design:
 
 - `GET/PUT /api/v1/orgs/{org}/workflow`: the graph, version, options and role counts (org admins).
 - `GET /api/v1/me/upload-rules`: what the caller may upload.
-- `GET /api/v1/me/files/{id}/reviews`: decisions on the caller's file.
+- `GET /api/v1/me/files/{id}/runs`: the workflow runs of the caller's file.
 - `GET /api/v1/reviews`, `GET /api/v1/reviews/{id}/chunks/{n}`, `POST /api/v1/reviews/{id}`: the review queue.
 - Roles are set with `roles` on `POST/PATCH /api/v1/orgs/{org}/users`.
 - The workflow is included in organization settings backups (YAML).

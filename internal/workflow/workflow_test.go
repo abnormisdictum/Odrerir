@@ -59,11 +59,11 @@ func TestInvalid(t *testing.T) {
 		"two edges":   func(g *Graph) { g.Edges = append(g.Edges, Edge{"edit", Approved, "publish"}) },
 		"unreachable": func(g *Graph) { g.Nodes = append(g.Nodes, Node{ID: "lost", Type: Publish}) },
 		"second upload": func(g *Graph) {
-			g.Nodes = append(g.Nodes, Node{ID: "u2", Type: Upload, Roles: []string{"artist"}, MaxMB: 1})
+			g.Nodes = append(g.Nodes, Node{ID: "u2", Type: Upload, MaxMB: 1})
 		},
 		"bad chunk":       func(g *Graph) { g.Nodes[1].ChunkKB = 100 },
 		"bad role":        func(g *Graph) { g.Nodes[3].Role = "listener" },
-		"no uploaders":    func(g *Graph) { g.Nodes[0].Roles = nil },
+		"no max size":     func(g *Graph) { g.Nodes[0].MaxMB = 0 },
 		"bad format":      func(g *Graph) { g.Nodes[0].Formats = []string{"exe"} },
 		"skip encrypt":    func(g *Graph) { g.Edges[0] = Edge{"upload", Next, "store"} },
 		"back to upload":  func(g *Graph) { g.Edges[4] = Edge{"edit", Rejected, "upload"} },

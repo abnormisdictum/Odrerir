@@ -51,9 +51,8 @@ export function remove(g, id) {
 export function summary(n, opts) {
   switch (n.type) {
     case "upload": {
-      const who = (n.roles || []).map((r) => ROLE_PLURAL[r]).join(", ") || "Nobody";
       const fmt = n.formats?.length ? n.formats.map((f) => f.toUpperCase()).join(", ") : "Any format";
-      return `${who} · ${fmt} · up to ${sizeMB(n.max_mb)}`;
+      return `${fmt} · up to ${sizeMB(n.max_mb)}`;
     }
     case "encrypt": return `${n.chunk_kb >= 1024 ? n.chunk_kb / 1024 + " MB" : n.chunk_kb + " KB"} chunks · AES-256-GCM`;
     case "store": return `Unfinished uploads kept ${n.keep_hours} h${opts?.replicate ? " · backup copy" : ""}`;
@@ -81,7 +80,6 @@ export function problems(g) {
     for (const p of TYPES[n.type].ports) {
       if (!target(g, n.id, p)) add(`Connect the "${PORT_LABEL[p]}" exit of "${name(n)}".`, n.id);
     }
-    if (n.type === "upload" && !n.roles?.length) add("Choose who may upload.", n.id);
   }
   const reach = reachable(g);
   for (const n of g.nodes) if (!reach.has(n.id)) add(`"${name(n)}" cannot be reached from the upload.`, n.id);
@@ -96,8 +94,6 @@ export function warnings(g, roleCounts) {
     if (n.type === "review" && !roleCounts[n.role]) out.push({ msg: `Nobody has the ${n.role} role yet, so "${name(n)}" would wait forever. Give someone the role on the People page.`, id: n.id });
     if (n.type === "review" && roleCounts[n.role] < n.approvals) out.push({ msg: `"${name(n)}" needs ${n.approvals} approvals but only ${roleCounts[n.role]} people have the ${n.role} role.`, id: n.id });
   }
-  const up = g.nodes.find((n) => n.type === "upload");
-  if (up && !(up.roles || []).some((r) => roleCounts[r])) out.push({ msg: "Nobody holds a role that may upload yet.", id: up.id });
   return out;
 }
 

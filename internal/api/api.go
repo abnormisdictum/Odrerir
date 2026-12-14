@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/abnormisdictum/odrerir/internal/permissions"
 	"github.com/abnormisdictum/odrerir/internal/ratelimit"
 	"github.com/abnormisdictum/odrerir/internal/secretbox"
 	"github.com/abnormisdictum/odrerir/internal/sso"
@@ -103,7 +104,7 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/me/files/{id}/chunks/{n}", a.full(a.getChunk))
 	m.Handle("POST /api/v1/me/files/{id}/finish", a.full(a.finishFile))
 	m.Handle("DELETE /api/v1/me/files/{id}", a.full(a.deleteFile))
-	m.Handle("GET /api/v1/me/files/{id}/reviews", a.full(a.fileReviews))
+	m.Handle("GET /api/v1/me/files/{id}/runs", a.full(a.fileRuns))
 	m.Handle("GET /api/v1/me/upload-rules", a.full(a.uploadRules))
 
 	// Reviews by editors and moderators.
@@ -124,6 +125,14 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/orgs/{org}/audit", a.orgAdmin(a.orgAudit))
 	m.Handle("GET /api/v1/orgs/{org}/workflow", a.orgAdmin(a.getWorkflow))
 	m.Handle("PUT /api/v1/orgs/{org}/workflow", a.orgAdmin(a.putWorkflow))
+	m.Handle("GET /api/v1/orgs/{org}/permissions", a.orgAdmin(a.getPermissions))
+	m.Handle("PUT /api/v1/orgs/{org}/permissions", a.orgAdmin(a.putPermissions))
+	m.Handle("POST /api/v1/orgs/{org}/groups", a.orgAdmin(a.createGroup))
+	m.Handle("PATCH /api/v1/orgs/{org}/groups/{id}", a.orgAdmin(a.patchGroup))
+	m.Handle("DELETE /api/v1/orgs/{org}/groups/{id}", a.orgAdmin(a.deleteGroup))
+	m.Handle("GET /api/v1/orgs/{org}/users/{id}/access", a.orgAdmin(a.userAccess))
+	m.Handle("GET /api/v1/orgs/{org}/runs", a.orgFeature(permissions.RunsView, a.listRuns))
+	m.Handle("POST /api/v1/orgs/{org}/runs/{id}/rerun", a.orgFeature(permissions.RunsRerun, a.rerun))
 	m.Handle("POST /api/v1/orgs/{org}/backup/export", a.orgAdmin(a.exportOrg))
 	m.Handle("POST /api/v1/orgs/{org}/backup/import", a.orgAdmin(a.importOrg))
 

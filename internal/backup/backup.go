@@ -7,6 +7,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/abnormisdictum/odrerir/internal/permissions"
 	"github.com/abnormisdictum/odrerir/internal/workflow"
 )
 
@@ -39,6 +40,18 @@ type Organization struct {
 	SSO        *SSO   `yaml:"sso,omitempty"`
 	// Workflow is the upload workflow, if the organization saved one.
 	Workflow *workflow.Graph `yaml:"workflow,omitempty"`
+	// Permissions says which groups may use which features, if changed
+	// from the defaults.
+	// Own groups are named "group:<name>" in it.
+	Permissions permissions.Grants `yaml:"permissions,omitempty"`
+	// Groups are the organization's own groups (not who is in them).
+	Groups []Group `yaml:"groups,omitempty"`
+}
+
+// Group is one of an organization's own groups.
+type Group struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description,omitempty"`
 }
 
 // SSO is an organization's identity provider, without its secret.

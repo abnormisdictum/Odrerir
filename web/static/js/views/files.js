@@ -5,6 +5,7 @@ import { h, form, field, toast, date } from "../dom.js";
 import * as keys from "../crypto/keys.js";
 import * as files from "../crypto/files.js";
 import { get } from "../api.js";
+import { timeline, statusBadge } from "./runs.js";
 
 export async function page() {
   const body = h("div", { class: "stack" });
@@ -53,14 +54,12 @@ export function unlockCard(render) {
 
 const progress = () => h("progress", { max: 1, value: 0, hidden: true });
 
-const roleNames = { artist: "artists", editor: "editors", moderator: "moderators", listener: "listeners", bot: "bots" };
-
 function uploadCard(render, rules) {
   const head = h("div", { class: "row between" }, h("h2", {}, "Upload"),
     h("button", { class: "btn secondary small", type: "button", onclick: () => { keys.lock(); render(); } }, "Lock"));
   if (!rules.can_upload) {
     return h("section", { class: "card stack" }, head,
-      h("p", { class: "muted" }, `In your organization, ${rules.uploader_roles.map((r) => roleNames[r]).join(" and ")} upload music. Ask an admin if you should be one.`));
+      h("p", { class: "muted" }, "You don't have permission to upload in this organization. Ask one of its admins if you should."));
   }
   const formats = rules.formats?.length ? rules.formats : null;
   const input = h("input", { type: "file", multiple: true, name: "files", accept: formats ? formats.map((f) => "." + f).join(",") : null });
@@ -136,19 +135,19 @@ function fileRow(f, player, render) {
     h("td", { class: "actions" }, !f.problem && [play, save], remove));
 }
 
-// statusCell shows where a file is in the workflow, and the reviewers'
-// notes on request.
+// statusCell shows where a file is in the workflow, and on request the
+// history of its workflow runs, step by step.
 function statusCell(f) {
   const label = f.outcome === "published" ? h("span", { class: "badge ok" }, "Published")
     : f.outcome === "returned" ? h("span", { class: "badge off" }, "Returned")
     : h("span", { class: "badge" }, `Waiting: ${f.stage_name || "review"}`);
-  const notes = h("div", { class: "small stack" });
-  const more = h("button", { class: "linkish small", type: "button", onclick: async () => {
-    const { reviews } = await get(`/me/files/${f.id}/reviews`);
-    notes.replaceChildren(...(reviews.length ? reviews.map((r) => h("p", {},
-      h("strong", {}, `${r.stage}: ${r.decision} by ${r.reviewer}`), r.note && [h("br"), r.note]))
-      : [h("p", { class: "muted" }, "No reviews yet.")]));
-    more.remove();
-  } }, "Reviews");
-  return [label, " ", more, notes];
+  const more = h("button", { class: "linkish small", type: "button", onclick: async (e) => {
+    const row = e.currentTarget.closest("tr");
+    if (row.nextElementSibling?.classList.contains("history-row")) { row.nextElementSibling.remove(); return; }
+    const { runs } = await get(`/me/files/${f.id}/runs`);
+    row.after(h("tr", { class: "history-row" }, h("td", { colspan: 5 }, h("div", { class: "stack" },
+      runs.map((r) => h("div", { class: "stack" },
+        h("p", { class: "small" }, h("strong", {}, `Attempt ${r.attempt}`), " ", statusBadge(r.status)), timeline(r)))))));
+  } }, "History");
+  return [label, " ", more];
 }

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/abnormisdictum/odrerir/internal/manifest"
+	"github.com/abnormisdictum/odrerir/internal/permissions"
 	"github.com/abnormisdictum/odrerir/internal/store"
 	"github.com/abnormisdictum/odrerir/internal/workflow"
 )
@@ -140,8 +141,8 @@ func (a *API) createFile(w http.ResponseWriter, r *http.Request, c *store.Contex
 		internal(w, r, err)
 		return
 	}
-	if !canUpload(g, c.User.Roles) {
-		fail(w, http.StatusForbidden, "Your organization's workflow does not let your role upload.")
+	if !can(c, permissions.Upload) {
+		fail(w, http.StatusForbidden, "Your organization does not let your group upload music.")
 		return
 	}
 	// The key is shared with everyone who reviews in this workflow.
@@ -158,6 +159,7 @@ func (a *API) createFile(w http.ResponseWriter, r *http.Request, c *store.Contex
 		internal(w, r, err)
 		return
 	}
+	a.startRun(r.Context(), f, g)
 	writeJSON(w, http.StatusOK, map[string]any{"file": f, "chunk_size": f.ChunkSize, "recipients": recipients})
 }
 
@@ -262,12 +264,14 @@ func (a *API) finishFile(w http.ResponseWriter, r *http.Request, c *store.Contex
 	m, err := manifest.Check(in.Manifest, in.SigMLDSA, in.SigEd25519,
 		manifest.Keys{MLDSA: keys.MLDSAPublic, Ed25519: keys.Ed25519Public},
 		manifest.Expect{FileID: f.ID, OrgID: f.OrgID, OwnerID: f.OwnerID, ChunkSize: f.ChunkSize, Hashes: hashes})
-	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
+	if err == nil {
+		if n, e := a.store.MembersOf(r.Context(), f.OrgID, m.RecipientIDs()); e != nil || n != len(m.Recipients) {
+			err = errors.New("A reviewer in the manifest is not in your organization.")
+		}
 	}
-	if n, err := a.store.MembersOf(r.Context(), f.OrgID, m.RecipientIDs()); err != nil || n != len(m.Recipients) {
-		fail(w, http.StatusBadRequest, "A reviewer in the manifest is not in your organization.")
+	if err != nil {
+		a.failUpload(r.Context(), f.ID, workflow.Encrypt, err.Error()+" The artist has to upload the file again.", &c.User.ID)
+		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	g, err := a.workflowAt(r.Context(), f)
@@ -275,16 +279,16 @@ func (a *API) finishFile(w http.ResponseWriter, r *http.Request, c *store.Contex
 		internal(w, r, err)
 		return
 	}
-	next := g.AfterUpload()
 	err = a.store.FinishFile(r.Context(), f.ID, store.Finished{
 		Chunks: m.ChunkCount, Manifest: in.Manifest, SigMLDSA: in.SigMLDSA, SigEd25519: in.SigEd25519,
-		Recipients: m.RecipientIDs(), Stage: next.ID, Outcome: outcomeOf(next),
+		Recipients: m.RecipientIDs(), Stage: g.StoreStep().ID,
 	})
 	if err != nil {
 		internal(w, r, err)
 		return
 	}
 	a.audit(r, &f.OrgID, &c.User.ID, "file.uploaded", f.ID)
+	a.uploaded(r.Context(), f, g, m.ChunkCount, len(m.Recipients), c.User.ID)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -337,30 +341,6 @@ func (a *API) withStageNames(ctx context.Context, files []store.File) ([]fileVie
 	return out, nil
 }
 
-// fileReviews lists the review decisions on one of the caller's files.
-func (a *API) fileReviews(w http.ResponseWriter, r *http.Request, c *store.Context) {
-	f, ok := a.ownFile(w, r, c)
-	if !ok {
-		return
-	}
-	g, err := a.workflowAt(r.Context(), f)
-	if err != nil {
-		internal(w, r, err)
-		return
-	}
-	reviews, err := a.store.ReviewsOf(r.Context(), f.ID)
-	if err != nil {
-		internal(w, r, err)
-		return
-	}
-	for i := range reviews {
-		if n := g.Node(reviews[i].Stage); n != nil {
-			reviews[i].Stage = n.Name()
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"reviews": reviews})
-}
-
 // getChunk sends one encrypted chunk of a finished file to its owner. If
 // the main store fails and the organization keeps backup copies, it comes
 // from the backup store.
@@ -409,6 +389,11 @@ func (a *API) deleteFile(w http.ResponseWriter, r *http.Request, c *store.Contex
 		fail(w, http.StatusServiceUnavailable, "File storage is not available. Try again shortly.")
 		return
 	}
+	reason := "The artist deleted the file."
+	if f.State == "uploading" {
+		reason = deleteReason(r)
+	}
+	a.failUpload(r.Context(), f.ID, workflow.Upload, reason, &c.User.ID)
 	a.audit(r, &f.OrgID, &c.User.ID, "file.deleted", f.ID)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -433,6 +418,8 @@ func (a *API) CleanupUploads(ctx context.Context) {
 		return
 	}
 	for i := range files {
+		// Record first: removing the file unlinks its runs.
+		a.failUpload(ctx, files[i].ID, workflow.Upload, "The upload did not finish in the time the workflow allows, so its chunks were deleted.", nil)
 		if err := a.removeFile(ctx, &files[i]); err != nil {
 			slog.Warn("cleanup upload", "file", files[i].ID, "err", err)
 		}
