@@ -119,14 +119,16 @@ export async function bootstrap() {
   if (!needed.needed) return go("#/login");
   centered(
     h("h1", {}, "Welcome to Odrerir"),
-    h("p", {}, "This is a new server. Create the system administrator account, which manages the whole platform. A guided setup follows."),
+    h("p", {}, "This is a new server. Tell it where people will reach it, then create the system administrator account. A guided setup follows."),
     h("p", { class: "small muted" }, "Until this account exists, anyone who opens this page can create it, so do it now."),
     form([
+      field("Base URL of this server", { name: "base_url", type: "url", required: true, value: location.origin, placeholder: "https://music.example.org" }),
+      h("p", { class: "small muted" }, "The address people will type, such as https://music.example.org. Links in invitations use it. You can change it later."),
       field("Your name", { name: "name", required: true, autocomplete: "name" }),
       field("Email", { name: "email", type: "email", required: true, autocomplete: "username" }),
       field("Password (12+ characters)", { name: "password", type: "password", required: true, minlength: 12, maxlength: 256, autocomplete: "new-password" }),
     ], "Create account", async (data) => {
-      await post("/auth/bootstrap", data);
+      await post("/auth/bootstrap", { base_url: data.base_url, name: data.name, email: data.email, password: data.password });
       await post("/auth/login", { email: data.email, password: data.password });
       await afterSignIn();
     }, { block: true }));

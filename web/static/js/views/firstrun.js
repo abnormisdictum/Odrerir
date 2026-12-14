@@ -70,7 +70,7 @@ function user() {
 async function system() {
   const [cur, policy] = await Promise.all([loadServer(), get("/system/settings")]);
   return wizard("Set up the platform", [
-    { title: "Address", form: true, intro: "Where people will reach Odrerir, and the certificate that proves it is really this server.",
+    { title: "Certificate", form: true, intro: "The certificate proves to browsers that they reached the real server at your base URL.",
       body: (next) => addressCard(cur, next, "Save and continue") },
     { title: "Security", form: true, intro: "Odrerir protects every connection against future quantum computers.",
       body: (next) => securityCard(cur, policy, next, "Save and continue") },
