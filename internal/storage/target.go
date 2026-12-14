@@ -138,9 +138,13 @@ func (t *Target) Delete(ctx context.Context, bucket, key string) error {
 	return err
 }
 
-// List calls fn for every key in bucket.
-func (t *Target) List(ctx context.Context, bucket string, fn func(key string) error) error {
-	p := s3.NewListObjectsV2Paginator(t.c, &s3.ListObjectsV2Input{Bucket: &bucket})
+// List calls fn for every key in bucket that starts with prefix.
+func (t *Target) List(ctx context.Context, bucket, prefix string, fn func(key string) error) error {
+	in := &s3.ListObjectsV2Input{Bucket: &bucket}
+	if prefix != "" {
+		in.Prefix = &prefix
+	}
+	p := s3.NewListObjectsV2Paginator(t.c, in)
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
 		if err != nil {

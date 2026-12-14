@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/abnormisdictum/odrerir/internal/workflow"
 )
 
 // Version is the file format version written today.
@@ -35,6 +37,8 @@ type Organization struct {
 	RequireSSO bool   `yaml:"require_sso"`
 	Replicate  bool   `yaml:"replicate"`
 	SSO        *SSO   `yaml:"sso,omitempty"`
+	// Workflow is the upload workflow, if the organization saved one.
+	Workflow *workflow.Graph `yaml:"workflow,omitempty"`
 }
 
 // SSO is an organization's identity provider, without its secret.

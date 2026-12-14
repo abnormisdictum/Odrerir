@@ -47,6 +47,9 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case key == "" && r.Method == http.MethodGet:
 		keys := []string{}
 		for k := range f.buckets[bucket] {
+			if !strings.HasPrefix(k, r.URL.Query().Get("prefix")) {
+				continue
+			}
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
@@ -178,5 +181,26 @@ func TestBackfillAndSyncDelete(t *testing.T) {
 	}
 	if bf.has("org-o1", "b") {
 		t.Fatal("sync should delete a backup copy whose original is gone")
+	}
+}
+
+func TestDeletePrefix(t *testing.T) {
+	ctx := context.Background()
+	mf, main := newFake(t)
+	bf, backup := newFake(t)
+	s := &Storage{Main: main}
+	s.SetBackup(backup)
+	main.EnsureBucket(ctx, Bucket("o1"))
+	backup.EnsureBucket(ctx, Bucket("o1"))
+	for _, k := range []string{"users/u1/files/f1/0", "users/u1/files/f1/1", "users/u1/files/f2/0"} {
+		s.Put(ctx, "o1", k, []byte("x"), true)
+	}
+	if err := s.DeletePrefix(ctx, "o1", "users/u1/files/f1/", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []*fakeS3{mf, bf} {
+		if f.has("org-o1", "users/u1/files/f1/0") || f.has("org-o1", "users/u1/files/f1/1") || !f.has("org-o1", "users/u1/files/f2/0") {
+			t.Fatal("wrong objects deleted")
+		}
 	}
 }

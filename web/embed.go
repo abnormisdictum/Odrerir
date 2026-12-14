@@ -7,7 +7,9 @@ import (
 	"io/fs"
 )
 
-//go:embed static
+// all: keeps the vendored libraries' files whose names start with "_".
+//
+//go:embed all:static
 var files embed.FS
 
 // Static returns the files served at /.

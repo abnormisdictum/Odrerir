@@ -8,6 +8,8 @@ import { state, logout, go, loadMe } from "../app.js";
 import { profileCard, appearanceCard, mfaCard } from "./account.js";
 import { loadServer, addressCard, securityCard, backupStoreCard, backupCards } from "./server.js";
 import * as org from "./org.js";
+import { keyCard } from "./files.js";
+import { remote } from "../crypto/keys.js";
 
 // wizard shows steps one at a time. Each step is { title, intro, body },
 // where body(next) returns what to show and calls next() when done (or
@@ -47,8 +49,9 @@ async function done(what) {
 }
 
 // user is everyone's first sign-in: name, look, and two-factor.
-function user() {
+async function user() {
   const me = state.me;
+  const needsKey = me.user.org_id && !(await remote());
   return wizard("Welcome to Odrerir", [
     { title: "You", form: true, intro: "How should Odrerir greet you?", body: (next) => [
       form([
@@ -63,7 +66,9 @@ function user() {
       body: () => appearanceCard(me) },
     { title: "Security", intro: "Two-factor authentication keeps your account safe even if your password leaks.",
       body: () => [mfaCard(me), h("p", { class: "small muted" }, me.user.mfa ? "All set." : "You can also do this later under Your account.")] },
-  ], () => done("user"));
+    needsKey && { title: "Encryption", skip: true, intro: "Your files are encrypted with a key only you can unlock. You can also do this later under My files.",
+      body: (next) => keyCard(next) },
+  ].filter(Boolean), () => done("user"));
 }
 
 // system is the first system administrator's platform setup.

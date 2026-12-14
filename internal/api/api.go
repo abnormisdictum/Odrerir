@@ -30,6 +30,7 @@ type API struct {
 	generalLimit *ratelimit.Limiter // every request, per IP
 	authLimit    *ratelimit.Limiter // sign-in attempts, per IP
 	mfaLimit     *ratelimit.Limiter // second-factor attempts, per session
+	chunkLimit   *ratelimit.Limiter // file chunk uploads and downloads, per IP
 }
 
 // Options are what the API is built from.
@@ -54,6 +55,7 @@ func New(o Options) *API {
 		generalLimit: ratelimit.New(300, 200*time.Millisecond),
 		authLimit:    ratelimit.New(10, 30*time.Second),
 		mfaLimit:     ratelimit.New(5, time.Minute),
+		chunkLimit:   ratelimit.New(2000, time.Millisecond), // about 64 MB/s
 	}
 	a.bootstrap.Store(o.Bootstrap)
 	none := ""
@@ -91,6 +93,24 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("DELETE /api/v1/me/sessions/{id}", a.full(a.deleteSession))
 	m.Handle("POST /api/v1/me/setup-done/{what}", a.full(a.finishSetup))
 
+	// The caller's encrypted folder.
+	m.Handle("GET /api/v1/me/keys", a.full(a.getKeys))
+	m.Handle("POST /api/v1/me/keys", a.full(a.createKeys))
+	m.Handle("PUT /api/v1/me/keys/bundle", a.full(a.putBundle))
+	m.Handle("GET /api/v1/me/files", a.full(a.listFiles))
+	m.Handle("POST /api/v1/me/files", a.full(a.createFile))
+	m.Handle("PUT /api/v1/me/files/{id}/chunks/{n}", a.full(a.putChunk))
+	m.Handle("GET /api/v1/me/files/{id}/chunks/{n}", a.full(a.getChunk))
+	m.Handle("POST /api/v1/me/files/{id}/finish", a.full(a.finishFile))
+	m.Handle("DELETE /api/v1/me/files/{id}", a.full(a.deleteFile))
+	m.Handle("GET /api/v1/me/files/{id}/reviews", a.full(a.fileReviews))
+	m.Handle("GET /api/v1/me/upload-rules", a.full(a.uploadRules))
+
+	// Reviews by editors and moderators.
+	m.Handle("GET /api/v1/reviews", a.full(a.listReviews))
+	m.Handle("GET /api/v1/reviews/{id}/chunks/{n}", a.full(a.reviewChunk))
+	m.Handle("POST /api/v1/reviews/{id}", a.full(a.decide))
+
 	// Organization administration (org admins for their own org, and sysadmins).
 	m.Handle("GET /api/v1/orgs/{org}", a.orgAdmin(a.getOrg))
 	m.Handle("PATCH /api/v1/orgs/{org}", a.orgAdmin(a.patchOrg))
@@ -102,6 +122,8 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/orgs/{org}/sso", a.orgAdmin(a.getSSO))
 	m.Handle("PUT /api/v1/orgs/{org}/sso", a.orgAdmin(a.putSSO))
 	m.Handle("GET /api/v1/orgs/{org}/audit", a.orgAdmin(a.orgAudit))
+	m.Handle("GET /api/v1/orgs/{org}/workflow", a.orgAdmin(a.getWorkflow))
+	m.Handle("PUT /api/v1/orgs/{org}/workflow", a.orgAdmin(a.putWorkflow))
 	m.Handle("POST /api/v1/orgs/{org}/backup/export", a.orgAdmin(a.exportOrg))
 	m.Handle("POST /api/v1/orgs/{org}/backup/import", a.orgAdmin(a.importOrg))
 

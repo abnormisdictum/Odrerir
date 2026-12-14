@@ -98,5 +98,24 @@ func (s *Storage) Backfill(ctx context.Context, orgID string) error {
 	if err := bk.EnsureBucket(ctx, b); err != nil {
 		return err
 	}
-	return s.Main.List(ctx, b, func(key string) error { return s.Sync(ctx, orgID, key) })
+	return s.Main.List(ctx, b, "", func(key string) error { return s.Sync(ctx, orgID, key) })
+}
+
+// DeletePrefix removes every object whose key starts with prefix, from the
+// main store and (if replicate) the backup store.
+func (s *Storage) DeletePrefix(ctx context.Context, orgID, prefix string, replicate bool) error {
+	b := Bucket(orgID)
+	var keys []string
+	if err := s.Main.List(ctx, b, prefix, func(k string) error { keys = append(keys, k); return nil }); err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if _, err := s.Delete(ctx, orgID, k, replicate); err != nil {
+			return err
+		}
+	}
+	if bk := s.Backup(); replicate && bk != nil {
+		return bk.List(ctx, b, prefix, func(k string) error { return bk.Delete(ctx, b, k) })
+	}
+	return nil
 }

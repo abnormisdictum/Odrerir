@@ -3,8 +3,38 @@ import { h, form, field, toast, copyBox, date } from "../dom.js";
 import { get, post, patch, put } from "../api.js";
 import { state } from "../app.js";
 import { backupCards } from "./server.js";
+import * as wf from "./workflow.js";
 
 const roleLabel = { org_admin: "Admin", user: "Member" };
+
+// The roles a member can hold, what each means, and the order they show in.
+export const ROLES = [
+  ["artist", "Artist", "Uploads music."],
+  ["editor", "Editor", "Reviews uploads at editor steps of the workflow."],
+  ["moderator", "Moderator", "Reviews uploads at moderation steps of the workflow."],
+  ["listener", "Listener", "Listens to published music."],
+  ["bot", "Bot", "An automated account (coming later)."],
+];
+
+// roleChips are toggle buttons for a member's roles. Each press saves.
+function roleChips(base, u, locked) {
+  const has = new Set(u.roles || []);
+  return h("div", { class: "chips", role: "group", "aria-label": `Roles of ${u.name || u.email}` }, ROLES.map(([id, label, help]) =>
+    h("button", { type: "button", class: "chip", "data-role": id, title: help, "aria-pressed": String(has.has(id)), disabled: locked,
+      onclick: async (e) => {
+        const btn = e.currentTarget;
+        const next = new Set(has);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        btn.disabled = true;
+        try {
+          Object.assign(u, await patch(`${base}/users/${u.id}`, { roles: [...next] }));
+          has.clear(); u.roles.forEach((r) => has.add(r));
+          if (u.id === state.me.user.id) state.me.user.roles = u.roles;
+          btn.setAttribute("aria-pressed", String(has.has(id)));
+          toast(`${label} ${has.has(id) ? "given to" : "taken from"} ${u.name || u.email}.`);
+        } catch (x) { toast(x.message); } finally { btn.disabled = false; }
+      } }, label)));
+}
 
 export async function page(parts) {
   const orgID = parts[1];
@@ -12,14 +42,14 @@ export async function page(parts) {
   const info = await get(`/orgs/${orgID}`);
   const org = info.org;
   const base = `/orgs/${orgID}`;
-  const tabs = { users, settings, sso, backup, audit };
+  const tabs = { users, workflow: wf.page, settings, sso, backup, audit };
   const render = tabs[tab] || users;
   const here = `#/orgs/${orgID}/${tab}`;
   const tabLink = (id, label) => h("a", { class: "btn secondary small", href: `#/orgs/${orgID}/${id}`, "aria-current": here === `#/orgs/${orgID}/${id}` ? "page" : null }, label);
   return [
     h("p", { class: "label" }, org.name, org.disabled ? " (disabled)" : ""),
     state.me.user.sysadmin && h("nav", { class: "row tabs", "aria-label": "Organization" },
-      tabLink("users", "People"), tabLink("settings", "Security policy"), tabLink("sso", "Single sign-on"), tabLink("backup", "Backup and restore"), tabLink("audit", "Activity log")),
+      tabLink("users", "People"), tabLink("workflow", "Upload workflow"), tabLink("settings", "Security policy"), tabLink("sso", "Single sign-on"), tabLink("backup", "Backup and restore"), tabLink("audit", "Activity log")),
     await render(base, org, info),
   ];
 }
@@ -40,10 +70,14 @@ export async function users(base, org) {
       form([
         field("Email", { name: "email", type: "email", required: true }),
         field("Name", { name: "name", maxlength: 200 }),
-        h("label", { class: "field" }, h("span", {}, "Role"),
-          h("select", { name: "role" }, h("option", { value: "user" }, "Member"), h("option", { value: "org_admin" }, "Admin"))),
+        h("label", { class: "field" }, h("span", {}, "Access"),
+          h("select", { name: "role" }, h("option", { value: "user" }, "Member"), h("option", { value: "org_admin" }, "Admin (manages this organization)"))),
+        h("fieldset", { class: "stack roles-field" }, h("legend", {}, "Roles"),
+          ROLES.map(([id, label, help]) => h("label", { class: "check" }, h("input", { type: "checkbox", name: "roles", value: id, checked: id === "artist" }),
+            h("span", {}, h("strong", {}, label), " ", h("span", { class: "small muted" }, help))))),
       ], "Add", async (data, err, f) => {
-        const res = await post(base + "/users", data);
+        const roles = [...f.querySelectorAll("input[name=roles]:checked")].map((i) => i.value);
+        const res = await post(base + "/users", { email: data.email, name: data.name, role: data.role, roles });
         table.prepend(userRow(base, res.user, showLink));
         f.reset();
         if (org.require_sso) {
@@ -54,7 +88,7 @@ export async function users(base, org) {
       })),
     result,
     h("section", { class: "card" },
-      h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Person"), h("th", {}, "Role"), h("th", {}, "Sign-in"), h("th", {}, ""))), table)));
+      h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Person"), h("th", {}, "Access"), h("th", {}, "Roles"), h("th", {}, "Sign-in"), h("th", {}, ""))), table)));
 }
 
 function userRow(base, u, showLink) {
@@ -64,6 +98,7 @@ function userRow(base, u, showLink) {
     h("td", {}, h("div", {}, u.name || u.email), u.name && h("div", { class: "small muted" }, u.email)),
     h("td", {}, roleLabel[u.role], u.sysadmin && [" ", h("span", { class: "badge" }, "System admin")],
       u.disabled && [" ", h("span", { class: "badge off" }, "Disabled")]),
+    h("td", {}, roleChips(base, u, u.sysadmin && !state.me.user.sysadmin)),
     h("td", { class: "small" }, [u.sso && "SSO", u.has_password && "Password", u.mfa && "2FA"].filter(Boolean).join(" · ") || "Not set up"),
     h("td", { class: "actions" }, !locked && h("details", {}, h("summary", { class: "btn secondary small" }, "Manage"),
       h("div", { class: "stack menu" },
