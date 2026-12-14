@@ -1,4 +1,5 @@
-// Odrerir's service worker: it plays bought tracks while they stream.
+// Odrerir's service worker: it plays encrypted music while it streams:
+// bought tracks, the person's own files and files shared for review.
 //
 // The player sets an <audio> element's source to /stream/<track>. The
 // browser asks for byte ranges of it as it plays and seeks; this worker
@@ -17,7 +18,11 @@
 const AHEAD = 6; // chunks fetched ahead of the one being played
 const RETRIES = 3;
 const CACHE = 48; // decrypted chunks kept per worker, so re-reads and seeks back are instant
-const tracks = new Map(); // track id -> { id, org, key, chunkSize, count, size, type }
+const PREFETCH = 8; // chunks decrypted before a track is played, so it starts at once
+const tracks = new Map(); // track id -> { id, org, key, chunkSize, count, size, type, base }
+// Where chunks may come from: a bought track, an own file, a review.
+const BASE = /^\/api\/v1\/(me\/library|me\/files|reviews)\/[0-9a-f-]{36}$/;
+const usable = (t) => t && typeof t.base === "string" && BASE.test(t.base);
 const chunks = new Map(); // "track/index" -> Promise<Uint8Array>, oldest first
 
 self.addEventListener("install", () => self.skipWaiting());
@@ -25,7 +30,7 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
 self.addEventListener("message", (e) => {
   const d = e.data || {};
-  if (d.type === "track" && d.track) {
+  if (d.type === "track" && usable(d.track)) {
     tracks.set(d.track.id, d.track);
     if (e.ports[0]) e.ports[0].postMessage("ok");
   } else if (d.type === "forget") {
@@ -33,7 +38,7 @@ self.addEventListener("message", (e) => {
     chunks.clear();
   } else if (d.type === "prefetch") {
     const t = tracks.get(d.id);
-    if (t) for (let i = 0; i < Math.min(3, t.count); i++) chunk(t, i).catch(() => {});
+    if (t) for (let i = 0; i < Math.min(PREFETCH, t.count); i++) chunk(t, i).catch(() => {});
   } else if (d.type === "claim") {
     self.clients.claim(); // a page opened with a forced reload asks to be served
   }
@@ -62,7 +67,7 @@ async function trackFor(e, id) {
   const clients = e.clientId ? [await self.clients.get(e.clientId)] : await self.clients.matchAll({ type: "window" });
   for (const client of clients.filter(Boolean)) {
     const t = await ask(client, id);
-    if (t) { tracks.set(id, t); return t; }
+    if (usable(t)) { tracks.set(id, t); return t; }
   }
   return null;
 }
@@ -149,7 +154,7 @@ function chunk(t, i) {
 // missing chunk fails to decrypt, and the stream stops with an error.
 async function fetchChunkPlain(t, i) {
   const final = i === t.count - 1;
-  const data = await fetchChunk(`/api/v1/me/library/${t.id}/chunks/${i}`);
+  const data = await fetchChunk(`${t.base}/chunks/${i}`);
   return new Uint8Array(await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: chunkNonce(i, final), additionalData: chunkAAD(t.org, t.id, i, final) }, t.key, data));
 }

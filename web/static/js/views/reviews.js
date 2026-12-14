@@ -6,6 +6,7 @@ import { get, post } from "../api.js";
 import * as keys from "../crypto/keys.js";
 import * as files from "../crypto/files.js";
 import { keyCard, unlockCard } from "./files.js";
+import * as player from "../listen/player.js";
 
 export async function page() {
   const body = h("div", { class: "stack" });
@@ -35,7 +36,8 @@ async function reviewCard(f, render) {
   } catch (e) {
     return h("section", { class: "card stack" }, h("h2", {}, "A file that cannot be opened"), h("p", { class: "error" }, e.message));
   }
-  const player = h("div", {});
+  const item = { file_id: f.id, title: meta.name, artist_name: `For review · ${f.owner_name}`, href: "#/reviews", open: () => files.openForPlay(f, true) };
+  const warm = () => player.prepare(item);
   const bar = h("progress", { max: 1, value: 0, hidden: true });
   const note = h("textarea", { name: "note", maxlength: 2000, rows: 3, placeholder: "A note for the artist (needed to reject)" });
   const fetchBlob = async () => {
@@ -59,18 +61,14 @@ async function reviewCard(f, render) {
       h("div", {}, h("h2", {}, meta.name), h("p", { class: "small muted" }, `By ${f.owner_name} · uploaded ${date(f.finished_at)}`)),
       h("span", { class: "badge" }, `${f.stage_name} · ${f.approvals} of ${f.approvals_needed} approvals`)),
     h("div", { class: "row" },
-      h("button", { class: "btn secondary small", type: "button", onclick: async () => {
-        const url = URL.createObjectURL(await fetchBlob());
-        const audio = h("audio", { controls: true, src: url, autoplay: true });
-        audio.addEventListener("emptied", () => URL.revokeObjectURL(url), { once: true });
-        player.replaceChildren(audio);
-      } }, "Listen"),
+      h("button", { class: "btn secondary small", type: "button", onpointerenter: warm, onfocus: warm,
+        onclick: () => player.play([item]) }, "Listen"),
       h("button", { class: "btn secondary small", type: "button", onclick: async () => {
         const url = URL.createObjectURL(await fetchBlob());
         h("a", { href: url, download: meta.name }).click();
         setTimeout(() => URL.revokeObjectURL(url), 60_000);
       } }, "Download")),
-    bar, player,
+    bar,
     h("label", { class: "field" }, h("span", {}, "Note"), note),
     h("div", { class: "row" },
       h("button", { class: "btn", type: "button", onclick: decide("approved") }, "Approve"),
