@@ -610,11 +610,21 @@ a.np-artist[href]:hover { text-decoration: underline; color: var(--ink); }
 .seek { flex: 1; }
 .vol { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .volume { width: 110px; }
+.vol[hidden] { display: none; }
+.play-btn.busy { opacity: 0.6; }
+@media (prefers-reduced-motion: no-preference) {
+  .play-btn.busy { animation: busy 900ms ease-in-out infinite alternate; }
+  @keyframes busy { to { opacity: 0.3; } }
+}
 
 @media (max-width: 800px) {
   body.has-player .nav { height: auto; }
-  .player { grid-template-columns: minmax(0, 1fr) auto; height: 72px; }
-  .player .vol, .player .seekbar { display: none; }
+  .player { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "np buttons" "seek seek"; height: auto; padding: var(--space-2) var(--space-4); row-gap: 0; }
+  .player .np { grid-area: np; }
+  .player .transport { display: contents; }
+  .player .buttons { grid-area: buttons; }
+  .player .seekbar { grid-area: seek; max-width: none; }
+  .player .vol { display: none; }
   .profile-head { margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-4)) var(--space-6); padding: var(--space-6) var(--space-4); gap: var(--space-4); }
   .avatar.xl { width: 120px; height: 120px; font-size: 44px; }
   .track-row { grid-template-columns: 32px 40px minmax(0, 1fr) auto; }

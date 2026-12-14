@@ -14,9 +14,11 @@
 // The chunk nonce and associated data must match js/crypto/files.js.
 "use strict";
 
-const AHEAD = 4; // chunks fetched ahead of the one being played
+const AHEAD = 6; // chunks fetched ahead of the one being played
 const RETRIES = 3;
+const CACHE = 48; // decrypted chunks kept per worker, so re-reads and seeks back are instant
 const tracks = new Map(); // track id -> { id, org, key, chunkSize, count, size, type }
+const chunks = new Map(); // "track/index" -> Promise<Uint8Array>, oldest first
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
@@ -28,6 +30,12 @@ self.addEventListener("message", (e) => {
     if (e.ports[0]) e.ports[0].postMessage("ok");
   } else if (d.type === "forget") {
     if (d.id) tracks.delete(d.id); else tracks.clear();
+    chunks.clear();
+  } else if (d.type === "prefetch") {
+    const t = tracks.get(d.id);
+    if (t) for (let i = 0; i < Math.min(3, t.count); i++) chunk(t, i).catch(() => {});
+  } else if (d.type === "claim") {
+    self.clients.claim(); // a page opened with a forced reload asks to be served
   }
 });
 
@@ -120,9 +128,26 @@ function body(t, start, end) {
   }, { highWaterMark: 1 });
 }
 
-// chunk fetches and decrypts one chunk. A changed, swapped or missing
-// chunk fails to decrypt, and the stream stops with an error.
-async function chunk(t, i) {
+// chunk returns one decrypted chunk, from the small cache or the server.
+// Browsers often read the same bytes more than once (to find the length,
+// then to play), so each chunk is fetched and decrypted only once.
+function chunk(t, i) {
+  const k = t.id + "/" + i;
+  let p = chunks.get(k);
+  if (p) {
+    chunks.delete(k); // most recently used goes last
+  } else {
+    p = fetchChunkPlain(t, i);
+    p.catch(() => chunks.delete(k));
+  }
+  chunks.set(k, p);
+  while (chunks.size > CACHE) chunks.delete(chunks.keys().next().value);
+  return p;
+}
+
+// fetchChunkPlain fetches and decrypts one chunk. A changed, swapped or
+// missing chunk fails to decrypt, and the stream stops with an error.
+async function fetchChunkPlain(t, i) {
   const final = i === t.count - 1;
   const data = await fetchChunk(`/api/v1/me/library/${t.id}/chunks/${i}`);
   return new Uint8Array(await crypto.subtle.decrypt(
