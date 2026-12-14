@@ -117,3 +117,27 @@ func TestAllowedOrigins(t *testing.T) {
 		}
 	}
 }
+
+// Static files are checked with the server on every load, so an update
+// reaches browsers at once; unchanged files answer "not modified".
+func TestStaticRevalidates(t *testing.T) {
+	h := testHandler(t)
+	w := do(h, "GET", "/css/app.css", "", "")
+	tag := w.Header().Get("ETag")
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-cache" || tag == "" {
+		t.Fatalf("%d %q %q", w.Code, w.Header().Get("Cache-Control"), tag)
+	}
+	r := httptest.NewRequest("GET", "/css/app.css", nil)
+	r.Header.Set("If-None-Match", tag)
+	w2 := httptest.NewRecorder()
+	h.ServeHTTP(w2, r)
+	if w2.Code != http.StatusNotModified {
+		t.Fatalf("revalidation: %d", w2.Code)
+	}
+	if w := do(h, "GET", "/", "", ""); w.Code != 200 || w.Header().Get("ETag") == "" {
+		t.Fatalf("index: %d", w.Code)
+	}
+	if w := do(h, "GET", "/nope.js", "", ""); w.Code != 404 {
+		t.Fatalf("missing: %d", w.Code)
+	}
+}

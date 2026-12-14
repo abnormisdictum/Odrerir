@@ -2,9 +2,12 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -222,25 +225,40 @@ func apiNoStore(next http.Handler) http.Handler {
 }
 
 // staticFiles serves the web interface, without directory listings.
+// Browsers must check every file with the server before using a cached
+// copy (an ETag from the file's contents makes that a quick "not
+// modified"), so an update reaches everyone at their next page load
+// instead of after an hour of mixing old and new scripts.
 func staticFiles(static fs.FS) http.Handler {
 	files := http.FileServerFS(static)
+	var tags sync.Map // path -> ETag
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if r.URL.Path != "/" {
-			info, err := fs.Stat(static, strings.TrimPrefix(r.URL.Path, "/"))
-			if err != nil || info.IsDir() {
+		name := strings.TrimPrefix(r.URL.Path, "/")
+		if name == "" {
+			name = "index.html"
+		}
+		info, err := fs.Stat(static, name)
+		if err != nil || info.IsDir() {
+			http.NotFound(w, r)
+			return
+		}
+		tag, ok := tags.Load(name)
+		if !ok {
+			data, err := fs.ReadFile(static, name)
+			if err != nil {
 				http.NotFound(w, r)
 				return
 			}
+			sum := sha256.Sum256(data)
+			tag = `"` + hex.EncodeToString(sum[:16]) + `"`
+			tags.Store(name, tag)
 		}
-		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
-			w.Header().Set("Cache-Control", "no-cache")
-		} else {
-			w.Header().Set("Cache-Control", "public, max-age=3600")
-		}
+		w.Header().Set("ETag", tag.(string))
+		w.Header().Set("Cache-Control", "no-cache")
 		files.ServeHTTP(w, r)
 	})
 }
