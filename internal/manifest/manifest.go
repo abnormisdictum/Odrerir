@@ -17,11 +17,8 @@ import (
 	"errors"
 )
 
-// ChunkSize is the size of every plaintext chunk except the last.
-const ChunkSize = 64 << 10
-
-// MaxChunk is the largest stored chunk: a full chunk plus the GCM tag.
-const MaxChunk = ChunkSize + 16
+// MaxRecipients caps how many reviewers a file's key is shared with.
+const MaxRecipients = 200
 
 // SignatureContext separates manifest signatures from any other use of the
 // same ML-DSA key.
@@ -43,6 +40,24 @@ type Manifest struct {
 	// and type, encrypted with K. Both must be present.
 	Owner json.RawMessage `json:"owner_key"`
 	Meta  []byte          `json:"meta"`
+	// Recipients are the reviewers K is also wrapped to.
+	Recipients []Recipient `json:"recipients"`
+}
+
+// Recipient is K wrapped to one reviewer's public key.
+type Recipient struct {
+	UserID  string `json:"user_id"`
+	KEMCT   []byte `json:"kem_ct"`
+	Wrapped []byte `json:"wrapped"`
+}
+
+// RecipientIDs lists the reviewers' ids.
+func (m *Manifest) RecipientIDs() []string {
+	ids := make([]string, len(m.Recipients))
+	for i, r := range m.Recipients {
+		ids[i] = r.UserID
+	}
+	return ids
 }
 
 // Keys are the owner's public signing keys.
@@ -54,6 +69,7 @@ type Keys struct {
 // Expect is what the manifest must say.
 type Expect struct {
 	FileID, OrgID, OwnerID string
+	ChunkSize              int
 	Hashes                 [][]byte // stored chunk hashes, by index
 }
 
@@ -77,7 +93,7 @@ func Check(data, sigMLDSA, sigEd25519 []byte, keys Keys, want Expect) (*Manifest
 		return nil, errors.New("The manifest is not valid.")
 	}
 	switch {
-	case m.Version != 1 || m.Cipher != "AES-256-GCM" || m.ChunkSize != ChunkSize:
+	case m.Version != 1 || m.Cipher != "AES-256-GCM" || m.ChunkSize != want.ChunkSize:
 		return nil, errors.New("The manifest uses an unknown format.")
 	case m.FileID != want.FileID || m.OrgID != want.OrgID || m.OwnerID != want.OwnerID:
 		return nil, errors.New("The manifest belongs to another file.")
@@ -87,6 +103,8 @@ func Check(data, sigMLDSA, sigEd25519 []byte, keys Keys, want Expect) (*Manifest
 		return nil, errors.New("The stored chunks do not match the manifest.")
 	case len(m.Owner) == 0 || len(m.Meta) == 0:
 		return nil, errors.New("The manifest is incomplete.")
+	case !validRecipients(m.Recipients, want.OwnerID):
+		return nil, errors.New("The manifest's reviewers are not valid.")
 	}
 	return &m, nil
 }
@@ -104,4 +122,20 @@ func Verify(data, sigMLDSA, sigEd25519 []byte, keys Keys) error {
 		return errors.New("The manifest signature (Ed25519) is not valid.")
 	}
 	return nil
+}
+
+// validRecipients checks there are not too many, each appears once, and
+// none is the owner. (The API checks they belong to the organization.)
+func validRecipients(rs []Recipient, owner string) bool {
+	if len(rs) > MaxRecipients {
+		return false
+	}
+	seen := map[string]bool{owner: true}
+	for _, r := range rs {
+		if seen[r.UserID] || len(r.KEMCT) == 0 || len(r.Wrapped) == 0 {
+			return false
+		}
+		seen[r.UserID] = true
+	}
+	return true
 }

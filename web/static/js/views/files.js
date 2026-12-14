@@ -4,6 +4,7 @@
 import { h, form, field, toast, date } from "../dom.js";
 import * as keys from "../crypto/keys.js";
 import * as files from "../crypto/files.js";
+import { get } from "../api.js";
 
 export async function page() {
   const body = h("div", { class: "stack" });
@@ -17,7 +18,7 @@ async function content(render) {
     const saved = await keys.remote();
     return [saved ? unlockCard(render) : keyCard(render)];
   }
-  return [uploadCard(render), await listCard(render)];
+  return [uploadCard(render, await files.rules()), await listCard(render)];
 }
 
 // keyCard sets up the person's encryption key. It is also a step of the
@@ -38,7 +39,7 @@ export function keyCard(onDone) {
     }));
 }
 
-function unlockCard(render) {
+export function unlockCard(render) {
   return h("section", { class: "card stack" },
     h("h2", {}, "Unlock your files"),
     h("p", { class: "muted" }, "Enter your encryption passphrase. It stays on this device."),
@@ -52,17 +53,26 @@ function unlockCard(render) {
 
 const progress = () => h("progress", { max: 1, value: 0, hidden: true });
 
-function uploadCard(render) {
-  const input = h("input", { type: "file", multiple: true, name: "files" });
+const roleNames = { artist: "artists", editor: "editors", moderator: "moderators", listener: "listeners", bot: "bots" };
+
+function uploadCard(render, rules) {
+  const head = h("div", { class: "row between" }, h("h2", {}, "Upload"),
+    h("button", { class: "btn secondary small", type: "button", onclick: () => { keys.lock(); render(); } }, "Lock"));
+  if (!rules.can_upload) {
+    return h("section", { class: "card stack" }, head,
+      h("p", { class: "muted" }, `In your organization, ${rules.uploader_roles.map((r) => roleNames[r]).join(" and ")} upload music. Ask an admin if you should be one.`));
+  }
+  const formats = rules.formats?.length ? rules.formats : null;
+  const input = h("input", { type: "file", multiple: true, name: "files", accept: formats ? formats.map((f) => "." + f).join(",") : null });
   const bar = progress();
   const status = h("p", { class: "small muted", role: "status" });
-  return h("section", { class: "card stack" },
-    h("div", { class: "row between" }, h("h2", {}, "Upload"),
-      h("button", { class: "btn secondary small", type: "button", onclick: () => { keys.lock(); render(); } }, "Lock")),
-    h("p", { class: "small muted" }, "Any audio format and any size. Files are split into chunks and encrypted here before they leave this device."),
+  return h("section", { class: "card stack" }, head,
+    h("p", { class: "small muted" }, formats ? `Accepted formats: ${formats.join(", ")}.` : "Any audio format.",
+      ` Up to ${size(rules.max_bytes)} each. Files are split into chunks and encrypted here before they leave this device.`),
     form([h("label", { class: "field" }, h("span", {}, "Files"), input), bar, status], "Encrypt and upload", async () => {
       const list = [...input.files];
       if (!list.length) throw new Error("Choose a file first.");
+      list.forEach((f) => files.checkFile(f, rules));
       bar.hidden = false;
       for (const [n, f] of list.entries()) {
         status.textContent = `Encrypting ${f.name} (${n + 1} of ${list.length})…`;
@@ -88,7 +98,7 @@ async function listCard(render) {
     h("h2", {}, "Your files"),
     player,
     list.length
-      ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Size"), h("th", {}, "Added"), h("th", {}, ""))), h("tbody", {}, rows))
+      ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Size"), h("th", {}, "Status"), h("th", {}, "Added"), h("th", {}, ""))), h("tbody", {}, rows))
       : h("p", { class: "muted" }, "No files yet."));
 }
 
@@ -121,6 +131,24 @@ function fileRow(f, player, render) {
   return h("tr", {},
     h("td", {}, f.name, f.problem && h("p", { class: "small error" }, f.problem), bar),
     h("td", {}, f.problem ? "" : size(f.size)),
+    h("td", {}, statusCell(f)),
     h("td", {}, date(f.finished_at)),
     h("td", { class: "actions" }, !f.problem && [play, save], remove));
+}
+
+// statusCell shows where a file is in the workflow, and the reviewers'
+// notes on request.
+function statusCell(f) {
+  const label = f.outcome === "published" ? h("span", { class: "badge ok" }, "Published")
+    : f.outcome === "returned" ? h("span", { class: "badge off" }, "Returned")
+    : h("span", { class: "badge" }, `Waiting: ${f.stage_name || "review"}`);
+  const notes = h("div", { class: "small stack" });
+  const more = h("button", { class: "linkish small", type: "button", onclick: async () => {
+    const { reviews } = await get(`/me/files/${f.id}/reviews`);
+    notes.replaceChildren(...(reviews.length ? reviews.map((r) => h("p", {},
+      h("strong", {}, `${r.stage}: ${r.decision} by ${r.reviewer}`), r.note && [h("br"), r.note]))
+      : [h("p", { class: "muted" }, "No reviews yet.")]));
+    more.remove();
+  } }, "Reviews");
+  return [label, " ", more, notes];
 }

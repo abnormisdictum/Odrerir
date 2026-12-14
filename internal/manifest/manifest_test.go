@@ -33,7 +33,7 @@ func load(t *testing.T) vector {
 func TestBrowserManifestChecks(t *testing.T) {
 	v := load(t)
 	keys := Keys{MLDSA: v.MLDSAPublic, Ed25519: v.Ed25519Public}
-	want := Expect{FileID: "f1", OrgID: "o1", OwnerID: "u1", Hashes: v.Hashes}
+	want := Expect{FileID: "f1", OrgID: "o1", OwnerID: "u1", ChunkSize: 65536, Hashes: v.Hashes}
 	if _, err := Check(v.Manifest, v.SigMLDSA, v.SigEd25519, keys, want); err != nil {
 		t.Fatal(err)
 	}

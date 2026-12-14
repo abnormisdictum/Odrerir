@@ -103,6 +103,13 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/me/files/{id}/chunks/{n}", a.full(a.getChunk))
 	m.Handle("POST /api/v1/me/files/{id}/finish", a.full(a.finishFile))
 	m.Handle("DELETE /api/v1/me/files/{id}", a.full(a.deleteFile))
+	m.Handle("GET /api/v1/me/files/{id}/reviews", a.full(a.fileReviews))
+	m.Handle("GET /api/v1/me/upload-rules", a.full(a.uploadRules))
+
+	// Reviews by editors and moderators.
+	m.Handle("GET /api/v1/reviews", a.full(a.listReviews))
+	m.Handle("GET /api/v1/reviews/{id}/chunks/{n}", a.full(a.reviewChunk))
+	m.Handle("POST /api/v1/reviews/{id}", a.full(a.decide))
 
 	// Organization administration (org admins for their own org, and sysadmins).
 	m.Handle("GET /api/v1/orgs/{org}", a.orgAdmin(a.getOrg))
@@ -115,6 +122,8 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/orgs/{org}/sso", a.orgAdmin(a.getSSO))
 	m.Handle("PUT /api/v1/orgs/{org}/sso", a.orgAdmin(a.putSSO))
 	m.Handle("GET /api/v1/orgs/{org}/audit", a.orgAdmin(a.orgAudit))
+	m.Handle("GET /api/v1/orgs/{org}/workflow", a.orgAdmin(a.getWorkflow))
+	m.Handle("PUT /api/v1/orgs/{org}/workflow", a.orgAdmin(a.putWorkflow))
 	m.Handle("POST /api/v1/orgs/{org}/backup/export", a.orgAdmin(a.exportOrg))
 	m.Handle("POST /api/v1/orgs/{org}/backup/import", a.orgAdmin(a.importOrg))
 

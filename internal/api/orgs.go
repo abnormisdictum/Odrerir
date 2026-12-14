@@ -3,9 +3,12 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/abnormisdictum/odrerir/internal/auth"
 	"github.com/abnormisdictum/odrerir/internal/store"
+	"github.com/abnormisdictum/odrerir/internal/workflow"
 )
 
 // setupURL is the link a new user opens to choose a password. The token
@@ -114,14 +117,17 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request, c *store.Context
 
 // createUser adds an account to the organization and returns a set-password link.
 func (a *API) createUser(w http.ResponseWriter, r *http.Request, c *store.Context) {
-	var in struct{ Email, Name, Role string }
+	var in struct {
+		Email, Name, Role string
+		Roles             []string
+	}
 	if !decode(w, r, &in) {
 		return
 	}
 	orgID := r.PathValue("org")
 	email := normEmail(in.Email)
 	name, okName := cleanName(in.Name, false)
-	if email == "" || !okName || !auth.ValidOrgRole(in.Role) {
+	if email == "" || !okName || !auth.ValidOrgRole(in.Role) || !validRoles(in.Roles) {
 		fail(w, http.StatusBadRequest, "Enter a valid email address, name and role.")
 		return
 	}
@@ -133,7 +139,14 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request, c *store.Contex
 		internal(w, r, err)
 		return
 	}
-	a.audit(r, &orgID, &c.User.ID, "user.created", email+" as "+in.Role)
+	if in.Roles != nil { // otherwise the member starts as an artist
+		if err := a.store.SetRoles(r.Context(), u.ID, in.Roles); err != nil {
+			internal(w, r, err)
+			return
+		}
+		u.Roles = slices.Sorted(slices.Values(in.Roles))
+	}
+	a.audit(r, &orgID, &c.User.ID, "user.created", email+" as "+in.Role+" "+strings.Join(in.Roles, ","))
 	a.respondWithSetupLink(w, r, u)
 }
 
@@ -150,14 +163,15 @@ func (a *API) respondWithSetupLink(w http.ResponseWriter, r *http.Request, u *st
 func (a *API) patchUser(w http.ResponseWriter, r *http.Request, c *store.Context) {
 	var in struct {
 		Role     *string
+		Roles    *[]string
 		Disabled *bool
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	orgID, id := r.PathValue("org"), r.PathValue("id")
-	if id == c.User.ID {
-		fail(w, http.StatusBadRequest, "You cannot change your own role or disable yourself.")
+	if id == c.User.ID && (in.Role != nil || in.Disabled != nil) {
+		fail(w, http.StatusBadRequest, "You cannot change your own admin role or disable yourself.")
 		return
 	}
 	u, err := a.store.UserInOrg(r.Context(), orgID, id)
@@ -179,9 +193,20 @@ func (a *API) patchUser(w http.ResponseWriter, r *http.Request, c *store.Context
 	if in.Disabled != nil {
 		u.Disabled = *in.Disabled
 	}
+	if in.Roles != nil && !validRoles(*in.Roles) {
+		fail(w, http.StatusBadRequest, "Unknown role.")
+		return
+	}
 	if err := a.store.UpdateUser(r.Context(), orgID, id, u.Role, u.Disabled); err != nil {
 		internal(w, r, err)
 		return
+	}
+	if in.Roles != nil {
+		if err := a.store.SetRoles(r.Context(), id, *in.Roles); err != nil {
+			internal(w, r, err)
+			return
+		}
+		u.Roles = slices.Sorted(slices.Values(*in.Roles))
 	}
 	if u.Disabled {
 		a.store.DeleteUserSessions(r.Context(), id, "")
@@ -236,4 +261,16 @@ func (a *API) orgAudit(w http.ResponseWriter, r *http.Request, c *store.Context)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
+}
+
+// validRoles checks a list of member roles: known, each at most once.
+func validRoles(roles []string) bool {
+	seen := map[string]bool{}
+	for _, r := range roles {
+		if !workflow.ValidRole(r) || seen[r] {
+			return false
+		}
+		seen[r] = true
+	}
+	return true
 }

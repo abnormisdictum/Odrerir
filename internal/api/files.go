@@ -13,10 +13,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/abnormisdictum/odrerir/internal/manifest"
 	"github.com/abnormisdictum/odrerir/internal/store"
+	"github.com/abnormisdictum/odrerir/internal/workflow"
 )
 
 // A person's folder holds files that their browser split into chunks and
@@ -25,9 +25,6 @@ import (
 
 // MaxChunks caps one file at 1,000,000 chunks (about 64 GB).
 const MaxChunks = 1_000_000
-
-// StaleUpload is how long an unfinished upload is kept.
-const StaleUpload = 24 * time.Hour
 
 // fileKey is where a chunk is stored, inside the organization's bucket.
 func fileKey(f *store.File, idx int) string {
@@ -41,7 +38,7 @@ func filePrefix(f *store.File) string {
 // isChunkPath reports whether a request moves file chunks; those have
 // a much higher per-address limit, since one upload is many requests.
 func isChunkPath(p string) bool {
-	return strings.HasPrefix(p, "/api/v1/me/files/") && strings.Contains(p, "/chunks/")
+	return (strings.HasPrefix(p, "/api/v1/me/files/") || strings.HasPrefix(p, "/api/v1/reviews/")) && strings.Contains(p, "/chunks/")
 }
 
 type keysInput struct {
@@ -137,12 +134,31 @@ func (a *API) createFile(w http.ResponseWriter, r *http.Request, c *store.Contex
 		fail(w, http.StatusBadRequest, "Set up your encryption key first.")
 		return
 	}
-	f, err := a.store.CreateFile(r.Context(), *c.User.OrgID, c.User.ID)
+	orgID := *c.User.OrgID
+	g, version, err := a.currentWorkflow(r.Context(), orgID, true)
 	if err != nil {
 		internal(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"file": f, "chunk_size": manifest.ChunkSize})
+	if !canUpload(g, c.User.Roles) {
+		fail(w, http.StatusForbidden, "Your organization's workflow does not let your role upload.")
+		return
+	}
+	// The key is shared with everyone who reviews in this workflow.
+	recipients, err := a.store.RecipientsFor(r.Context(), orgID, c.User.ID, g.ReviewRoles())
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	f, err := a.store.CreateFile(r.Context(), store.NewFile{
+		OrgID: orgID, OwnerID: c.User.ID, WorkflowVersion: version,
+		ChunkSize: g.EncryptStep().ChunkKB << 10, MaxBytes: int64(g.UploadStep().MaxMB) << 20, KeepHours: g.StoreStep().KeepHours,
+	})
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"file": f, "chunk_size": f.ChunkSize, "recipients": recipients})
 }
 
 // ownFile loads the file in the path, if it is in the caller's folder.
@@ -182,9 +198,13 @@ func (a *API) putChunk(w http.ResponseWriter, r *http.Request, c *store.Context)
 		fail(w, http.StatusConflict, "This file is already finished.")
 		return
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, manifest.MaxChunk))
+	if idx > 0 && int64(idx)*int64(f.ChunkSize) >= f.MaxBytes {
+		fail(w, http.StatusRequestEntityTooLarge, "This file is larger than your organization allows.")
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(f.ChunkSize)+16))
 	if err != nil || len(data) < 16 {
-		fail(w, http.StatusBadRequest, "A chunk must be between 16 bytes and 64 KB plus 16.")
+		fail(w, http.StatusBadRequest, "A chunk is too small or too large.")
 		return
 	}
 	replicate, err := a.store.IsReplicated(r.Context(), f.OrgID)
@@ -218,7 +238,7 @@ func (a *API) finishFile(w http.ResponseWriter, r *http.Request, c *store.Contex
 		SigMLDSA   []byte `json:"sig_mldsa"`
 		SigEd25519 []byte `json:"sig_ed25519"`
 	}
-	if !decodeMax(w, r, &in, 64<<10) {
+	if !decodeMax(w, r, &in, 1<<20) {
 		return
 	}
 	f, ok := a.ownFile(w, r, c)
@@ -241,17 +261,37 @@ func (a *API) finishFile(w http.ResponseWriter, r *http.Request, c *store.Contex
 	}
 	m, err := manifest.Check(in.Manifest, in.SigMLDSA, in.SigEd25519,
 		manifest.Keys{MLDSA: keys.MLDSAPublic, Ed25519: keys.Ed25519Public},
-		manifest.Expect{FileID: f.ID, OrgID: f.OrgID, OwnerID: f.OwnerID, Hashes: hashes})
+		manifest.Expect{FileID: f.ID, OrgID: f.OrgID, OwnerID: f.OwnerID, ChunkSize: f.ChunkSize, Hashes: hashes})
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := a.store.FinishFile(r.Context(), f.ID, m.ChunkCount, in.Manifest, in.SigMLDSA, in.SigEd25519); err != nil {
+	if n, err := a.store.MembersOf(r.Context(), f.OrgID, m.RecipientIDs()); err != nil || n != len(m.Recipients) {
+		fail(w, http.StatusBadRequest, "A reviewer in the manifest is not in your organization.")
+		return
+	}
+	g, err := a.workflowAt(r.Context(), f)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	next := g.AfterUpload()
+	err = a.store.FinishFile(r.Context(), f.ID, store.Finished{
+		Chunks: m.ChunkCount, Manifest: in.Manifest, SigMLDSA: in.SigMLDSA, SigEd25519: in.SigEd25519,
+		Recipients: m.RecipientIDs(), Stage: next.ID, Outcome: outcomeOf(next),
+	})
+	if err != nil {
 		internal(w, r, err)
 		return
 	}
 	a.audit(r, &f.OrgID, &c.User.ID, "file.uploaded", f.ID)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// fileView is a file with the name of the workflow step it is at.
+type fileView struct {
+	store.File
+	StageName string `json:"stage_name"`
 }
 
 func (a *API) listFiles(w http.ResponseWriter, r *http.Request, c *store.Context) {
@@ -260,7 +300,65 @@ func (a *API) listFiles(w http.ResponseWriter, r *http.Request, c *store.Context
 		internal(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"files": files})
+	out, err := a.withStageNames(r.Context(), files)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"files": out})
+}
+
+// withStageNames adds each file's step name, reading each workflow version once.
+func (a *API) withStageNames(ctx context.Context, files []store.File) ([]fileView, error) {
+	graphs := map[int]workflow.Graph{}
+	out := make([]fileView, len(files))
+	for i := range files {
+		f := &files[i]
+		out[i].File = *f
+		if f.Stage == nil {
+			continue
+		}
+		v := 0
+		if f.WorkflowVersion != nil {
+			v = *f.WorkflowVersion
+		}
+		g, ok := graphs[v]
+		if !ok {
+			var err error
+			if g, err = a.workflowAt(ctx, f); err != nil {
+				return nil, err
+			}
+			graphs[v] = g
+		}
+		if n := g.Node(*f.Stage); n != nil {
+			out[i].StageName = n.Name()
+		}
+	}
+	return out, nil
+}
+
+// fileReviews lists the review decisions on one of the caller's files.
+func (a *API) fileReviews(w http.ResponseWriter, r *http.Request, c *store.Context) {
+	f, ok := a.ownFile(w, r, c)
+	if !ok {
+		return
+	}
+	g, err := a.workflowAt(r.Context(), f)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	reviews, err := a.store.ReviewsOf(r.Context(), f.ID)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	for i := range reviews {
+		if n := g.Node(reviews[i].Stage); n != nil {
+			reviews[i].Stage = n.Name()
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"reviews": reviews})
 }
 
 // getChunk sends one encrypted chunk of a finished file to its owner. If
@@ -275,6 +373,11 @@ func (a *API) getChunk(w http.ResponseWriter, r *http.Request, c *store.Context)
 	if !ok {
 		return
 	}
+	a.sendChunk(w, r, f, idx)
+}
+
+// sendChunk sends one encrypted chunk of a finished file.
+func (a *API) sendChunk(w http.ResponseWriter, r *http.Request, f *store.File, idx int) {
 	if f.State != "ready" || f.ChunkCount == nil || idx >= *f.ChunkCount {
 		fail(w, http.StatusNotFound, "Not found.")
 		return
@@ -324,7 +427,7 @@ func (a *API) removeFile(ctx context.Context, f *store.File) error {
 
 // CleanupUploads deletes uploads that were never finished.
 func (a *API) CleanupUploads(ctx context.Context) {
-	files, err := a.store.StaleUploads(ctx, time.Now().Add(-StaleUpload))
+	files, err := a.store.StaleUploads(ctx)
 	if err != nil {
 		slog.Warn("cleanup uploads", "err", err)
 		return
@@ -334,4 +437,18 @@ func (a *API) CleanupUploads(ctx context.Context) {
 			slog.Warn("cleanup upload", "file", files[i].ID, "err", err)
 		}
 	}
+}
+
+// outcomeOf is set when a step is an ending.
+func outcomeOf(n *workflow.Node) *string {
+	var o string
+	switch n.Type {
+	case workflow.Publish:
+		o = "published"
+	case workflow.Returned:
+		o = "returned"
+	default:
+		return nil
+	}
+	return &o
 }

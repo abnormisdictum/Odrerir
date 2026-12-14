@@ -72,6 +72,11 @@ func (s *Store) CreateOrgWithAdmin(ctx context.Context, slug, name, adminEmail, 
 		admin, err = scanUser(tx.QueryRow(ctx,
 			"INSERT INTO users (org_id, role, email, name) VALUES ($1,'org_admin',$2,$3) RETURNING "+userCols,
 			org.ID, adminEmail, adminName))
+		if err != nil {
+			return err
+		}
+		admin.Roles = []string{DefaultRole}
+		_, err = tx.Exec(ctx, "INSERT INTO user_roles (user_id, role) VALUES ($1,$2)", admin.ID, DefaultRole)
 		return err
 	})
 	return org, admin, mapErr(err)

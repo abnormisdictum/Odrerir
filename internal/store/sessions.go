@@ -70,6 +70,7 @@ func (s *Store) SessionContext(ctx context.Context, tok string) (*Context, error
 	err := s.db.Write.QueryRow(ctx, `SELECT s.id, s.user_id, s.stage, s.via_sso, s.created_at, s.last_seen_at, s.ip, s.user_agent,
 		u.id, u.org_id, coalesce(u.role, ''), u.is_sysadmin, u.email, u.name, u.theme, u.accent, u.disabled,
 		u.password_hash IS NOT NULL, u.totp_secret_enc IS NOT NULL, u.sso_subject IS NOT NULL, u.created_at, u.setup_done,
+		coalesce((SELECT array_agg(ur.role ORDER BY ur.role) FROM user_roles ur WHERE ur.user_id=u.id), '{}'),
 		coalesce(o.name, ''), coalesce(o.disabled, false), coalesce(o.require_mfa, false), coalesce(o.require_sso, false), coalesce(o.setup_done, true),
 		st.require_mfa, st.setup_done
 		FROM sessions s
@@ -81,7 +82,7 @@ func (s *Store) SessionContext(ctx context.Context, tok string) (*Context, error
 		&c.Session.ID, &c.Session.UserID, &c.Session.Stage, &c.Session.ViaSSO, &c.Session.CreatedAt, &c.Session.LastSeenAt,
 		&c.Session.IP, &c.Session.UserAgent,
 		&u.ID, &u.OrgID, &u.Role, &u.Sysadmin, &u.Email, &u.Name, &u.Theme, &u.Accent, &u.Disabled,
-		&u.HasPassword, &u.HasMFA, &u.HasSSO, &u.CreatedAt, &u.SetupDone,
+		&u.HasPassword, &u.HasMFA, &u.HasSSO, &u.CreatedAt, &u.SetupDone, &u.Roles,
 		&c.OrgName, &c.OrgDisabled, &c.OrgRequireMFA, &c.OrgRequireSSO, &c.OrgSetupDone, &c.SysRequireMFA, &c.SysSetupDone)
 	if err != nil {
 		return nil, mapErr(err)

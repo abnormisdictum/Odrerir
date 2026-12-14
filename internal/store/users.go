@@ -18,7 +18,8 @@ const (
 type User struct {
 	ID            string     `json:"id"`
 	OrgID         *string    `json:"org_id"`
-	Role          string     `json:"role"` // role in the organization; "" if none
+	Role          string     `json:"role"`  // role in the organization; "" if none
+	Roles         []string   `json:"roles"` // artist, editor, moderator, listener, bot
 	Sysadmin      bool       `json:"sysadmin"`
 	Email         string     `json:"email"`
 	Name          string     `json:"name"`
@@ -39,12 +40,13 @@ type User struct {
 
 const userCols = `id, org_id, coalesce(role, ''), is_sysadmin, email, name, theme, accent, disabled,
 	coalesce(password_hash, ''), totp_secret_enc, totp_pending_enc, totp_last_step,
-	sso_subject IS NOT NULL, locked_until, created_at, setup_done`
+	sso_subject IS NOT NULL, locked_until, created_at, setup_done,
+	coalesce((SELECT array_agg(ur.role ORDER BY ur.role) FROM user_roles ur WHERE ur.user_id=users.id), '{}')`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
 	err := row.Scan(&u.ID, &u.OrgID, &u.Role, &u.Sysadmin, &u.Email, &u.Name, &u.Theme, &u.Accent, &u.Disabled,
-		&u.PasswordHash, &u.TOTPSecretEnc, &u.TOTPPending, &u.TOTPLastStep, &u.HasSSO, &u.LockedUntil, &u.CreatedAt, &u.SetupDone)
+		&u.PasswordHash, &u.TOTPSecretEnc, &u.TOTPPending, &u.TOTPLastStep, &u.HasSSO, &u.LockedUntil, &u.CreatedAt, &u.SetupDone, &u.Roles)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -106,11 +108,25 @@ func (s *Store) CountSysadmins(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// CreateUser adds an organization member with no password.
+// DefaultRole is the role a new member starts with (an admin can change it).
+const DefaultRole = "artist"
+
+// CreateUser adds an organization member with no password, as an artist.
 func (s *Store) CreateUser(ctx context.Context, orgID, role, email, name string) (*User, error) {
-	return scanUser(s.db.Write.QueryRow(ctx,
-		"INSERT INTO users (org_id, role, email, name) VALUES ($1,$2,$3,$4) RETURNING "+userCols,
-		orgID, role, email, name))
+	var u *User
+	err := pgx.BeginFunc(ctx, s.db.Write, func(tx pgx.Tx) error {
+		var err error
+		u, err = scanUser(tx.QueryRow(ctx,
+			"INSERT INTO users (org_id, role, email, name) VALUES ($1,$2,$3,$4) RETURNING "+userCols,
+			orgID, role, email, name))
+		if err != nil {
+			return err
+		}
+		u.Roles = []string{DefaultRole}
+		_, err = tx.Exec(ctx, "INSERT INTO user_roles (user_id, role) VALUES ($1,$2)", u.ID, DefaultRole)
+		return err
+	})
+	return u, mapErr(err)
 }
 
 // CreateSysadmin adds a system administrator with no password.
@@ -125,6 +141,11 @@ func (s *Store) SetMembership(ctx context.Context, id string, orgID *string, rol
 	var r *string
 	if orgID != nil {
 		r = &role
+	}
+	// Roles belong to one organization: moving to another starts without any.
+	if _, err := s.db.Write.Exec(ctx, `DELETE FROM user_roles WHERE user_id=$1
+		AND (SELECT org_id FROM users WHERE id=$1) IS DISTINCT FROM $2::uuid`, id, orgID); err != nil {
+		return err
 	}
 	return one(s.db.Write.Exec(ctx,
 		"UPDATE users SET org_id=$2, role=$3, sso_subject=NULL WHERE id=$1 AND is_sysadmin", id, orgID, r))

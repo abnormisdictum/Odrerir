@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -40,6 +41,11 @@ func sendBackup(w http.ResponseWriter, name string, data []byte) {
 // orgBackup describes one organization, collecting its SSO secret.
 func (a *API) orgBackup(r *http.Request, o store.Org, sec *backup.Secrets) (backup.Organization, error) {
 	out := backup.Organization{Slug: o.Slug, Name: o.Name, RequireMFA: o.RequireMFA, RequireSSO: o.RequireSSO, Replicate: o.Replicate}
+	if g, v, err := a.currentWorkflow(r.Context(), o.ID, false); err != nil {
+		return out, err
+	} else if v > 0 {
+		out.Workflow = &g
+	}
 	p, err := a.store.SSOProviderFor(r.Context(), o.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		return out, nil
@@ -142,7 +148,20 @@ func (a *API) restoreOrg(r *http.Request, c *store.Context, org *store.Org, b ba
 			return err
 		}
 	}
-	return a.saveOrgPolicy(r, c, org, orgPolicy{Name: &b.Name, RequireMFA: &b.RequireMFA, RequireSSO: &b.RequireSSO, Replicate: &b.Replicate})
+	if err := a.saveOrgPolicy(r, c, org, orgPolicy{Name: &b.Name, RequireMFA: &b.RequireMFA, RequireSSO: &b.RequireSSO, Replicate: &b.Replicate}); err != nil {
+		return err
+	}
+	if b.Workflow == nil {
+		return nil
+	}
+	data, _ := json.Marshal(b.Workflow)
+	if cur, _, err := a.currentWorkflow(r.Context(), org.ID, false); err == nil {
+		if same, _ := json.Marshal(cur); string(same) == string(data) {
+			return nil // unchanged: no new version
+		}
+	}
+	_, err := a.saveWorkflow(r, c, org.ID, data, nil)
+	return err
 }
 
 // importSystem restores settings from a system backup. Parts are applied in

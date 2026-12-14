@@ -16,16 +16,16 @@ Every member of an organization has an encrypted folder under **My files**. Any 
 ## Upload
 
 1. The browser asks for a new file id (`POST /api/v1/me/files`).
-2. It reads the file 64 KB at a time with `File.slice`, so memory use stays small for any size. An empty file becomes one empty chunk.
+2. It reads the file one chunk at a time with `File.slice` (64 KB, 256 KB or 1 MB, as the organization's [workflow](workflow.md) says), so memory use stays small for any size. An empty file becomes one empty chunk.
 3. Each chunk is encrypted with a fresh random file key K (AES-256-GCM):
    - nonce = chunk index (8 bytes) ‖ variant (1 byte, 0 for now) ‖ final flag (1 byte) ‖ 2 zero bytes;
    - associated data = `odrerir-chunk-v1|org|file|index|variant|final`.
    So a chunk cannot be moved, swapped into another file, or used to cut a file short.
 4. Chunks go up four at a time (`PUT …/chunks/{n}`), with retries. The server stores them at `users/<owner>/files/<file>/<n>` in the organization's bucket (and in the backup store if the organization keeps backup copies), and records each chunk's SHA-256.
-5. The browser encrypts the name, type and size under K, wraps K to the owner's X-Wing public key, and signs a manifest with both ML-DSA-65 (context `odrerir-manifest-v1`) and Ed25519.
+5. The browser encrypts the name, type and size under K, wraps K to the owner's X-Wing public key and to every reviewer in the workflow, and signs a manifest with both ML-DSA-65 (context `odrerir-manifest-v1`) and Ed25519.
 6. `POST …/finish`: the server checks both signatures, that the manifest names this file, owner and organization, and that its chunk count and chunk hash match exactly the chunks it stored. Only then is the file ready.
 
-Uploads not finished within 24 hours are deleted automatically.
+Uploads not finished in time (24 hours by default; set in the workflow) are deleted automatically. A finished file then moves through the organization's [upload workflow](workflow.md).
 
 ## Download and play
 

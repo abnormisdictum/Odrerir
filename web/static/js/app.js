@@ -9,6 +9,7 @@ import * as org from "./views/org.js";
 import * as system from "./views/system.js";
 import * as firstrun from "./views/firstrun.js";
 import * as files from "./views/files.js";
+import * as reviews from "./views/reviews.js";
 
 export const state = { me: null };
 
@@ -35,11 +36,13 @@ const routes = {
   "": [home, () => true],
   account: [account.page, () => true],
   files: [files.page, (me) => Boolean(me.user.org_id)],
+  reviews: [reviews.page, isReviewer],
   orgs: [org.page, (me, parts) => isSys(me) || (me.user.role === "org_admin" && me.user.org_id === parts[1])],
   system: [system.page, isSys],
 };
 
 function isSys(me) { return me.user.sysadmin; }
+function isReviewer(me) { return Boolean(me.user.org_id) && (me.user.roles || []).some((r) => r === "editor" || r === "moderator"); }
 
 async function route() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
@@ -83,10 +86,12 @@ function shell(me, parts, content) {
     h("div", { class: "links" },
       link("#/", "Home"),
       me.user.org_id && link("#/files", "My files"),
+      isReviewer(me) && link("#/reviews", "Reviews"),
       link("#/account", "Your account"),
       me.user.org_id && me.user.role === "org_admin" && [
         h("p", { class: "label section" }, me.org_name || "Organization"),
         link(`#/orgs/${me.user.org_id}/users`, "People"),
+        link(`#/orgs/${me.user.org_id}/workflow`, "Upload workflow"),
         link(`#/orgs/${me.user.org_id}/settings`, "Security policy"),
         link(`#/orgs/${me.user.org_id}/sso`, "Single sign-on"),
         link(`#/orgs/${me.user.org_id}/backup`, "Backup and restore"),

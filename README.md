@@ -18,7 +18,7 @@ What we care about:
 
 ## Status
 
-The platform foundation is in place: a multi-tenant server with a web interface, accounts for system administrators, organization administrators and members, two-factor authentication, single sign-on, file storage (SeaweedFS) with optional backup copies, guided setup and settings backups, all managed in the browser. Members have an encrypted folder (**My files**) where any audio file is split into chunks and encrypted in the browser before upload; see [encrypted files](docs/design/files.md). Sales, watermarking and listener playback from the [security and delivery design](docs/design/security-and-delivery.md) come next.
+The platform foundation is in place: a multi-tenant server with a web interface, accounts for system administrators, organization administrators and members, two-factor authentication, single sign-on, file storage (SeaweedFS) with optional backup copies, guided setup and settings backups, all managed in the browser. Members have an encrypted folder (**My files**) where any audio file is split into chunks and encrypted in the browser before upload; see [encrypted files](docs/design/files.md). Org admins design the upload workflow (reviews by editors and moderators) in a flow graph editor and give members roles; see [workflow](docs/design/workflow.md). Sales, watermarking and listener playback from the [security and delivery design](docs/design/security-and-delivery.md) come next.
 
 How the platform is built, and why, is in [docs/design/platform.md](docs/design/platform.md), and file storage in [docs/design/storage.md](docs/design/storage.md).
 
