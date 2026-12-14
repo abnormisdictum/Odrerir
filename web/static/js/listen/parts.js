@@ -3,7 +3,7 @@
 import { h, toast } from "../dom.js";
 import { post, put, del } from "../api.js";
 import { fmt } from "../money.js";
-import { icon } from "./icons.js";
+import { icon } from "../icons.js";
 
 // hue turns an id into a stable colour, so each track and person keeps
 // the same look without any images.
@@ -75,7 +75,7 @@ const artistLink = (id, name) => id ? h("a", { class: "sub", href: `#/people/${i
 
 // playButton is the round play button on rows and cards.
 export function playButton(label, onclick) {
-  return h("button", { class: "icon-btn play-round", type: "button", "aria-label": label, title: label, onclick }, icon("play", 20));
+  return h("button", { class: "icon-btn play-round", type: "button", "aria-label": label, title: label, onclick }, icon("play_arrow", 20, true));
 }
 
 // trackRow is one line of a track list. opts.play() plays it (owned and

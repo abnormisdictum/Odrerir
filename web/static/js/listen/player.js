@@ -8,7 +8,7 @@ import * as keys from "../crypto/keys.js";
 import { openTrack, wholeTrack } from "../crypto/tracks.js";
 import * as stream from "./stream.js";
 import { askUnlock } from "./unlock.js";
-import { icon } from "./icons.js";
+import { icon } from "../icons.js";
 import { cover } from "./parts.js";
 
 const st = { me: null, queue: [], index: -1, track: null, blob: null, seeking: false };
@@ -114,19 +114,19 @@ function time(s) {
 
 function build(root) {
   audio = h("audio", { preload: "auto" });
-  const btn = (name, label, onclick, cls = "") => h("button", { class: `icon-btn ${cls}`, type: "button", "aria-label": label, title: label, onclick }, icon(name));
+  const btn = (name, label, onclick, cls = "") => h("button", { class: `icon-btn ${cls}`, type: "button", "aria-label": label, title: label, onclick }, icon(name, 24, true));
   ui = {
     cover: h("div", { class: "np-cover" }),
     title: h("a", { class: "np-title", href: "#/library" }),
     artist: h("a", { class: "np-artist" }),
-    prev: btn("prev", "Previous", prev),
-    play: btn("play", "Play", () => { if (!toggle() && st.queue.length) load(Math.max(st.index, 0)); }, "play-btn"),
-    next: btn("next", "Next", next),
+    prev: btn("skip_previous", "Previous", prev),
+    play: btn("play_arrow", "Play", () => { if (!toggle() && st.queue.length) load(Math.max(st.index, 0)); }, "play-btn"),
+    next: btn("skip_next", "Next", next),
     pos: h("span", { class: "time" }, "0:00"),
     dur: h("span", { class: "time" }, "0:00"),
     seek: h("input", { type: "range", min: 0, max: 1000, value: 0, step: 1, "aria-label": "Position", class: "seek" }),
     vol: h("input", { type: "range", min: 0, max: 1, step: 0.01, "aria-label": "Volume", class: "volume" }),
-    mute: btn("volume", "Mute", () => { audio.muted = !audio.muted; fill(ui.mute, icon(audio.muted ? "mute" : "volume")); }),
+    mute: btn("volume_up", "Mute", () => { audio.muted = !audio.muted; fill(ui.mute, icon(audio.muted ? "volume_off" : "volume_up", 24, true)); }),
   };
   let v = 0.8;
   try { v = Number(localStorage.getItem("odrerir.volume") ?? 0.8); } catch { /* storage blocked */ }
@@ -165,7 +165,7 @@ function build(root) {
 
 function setPlayIcon() {
   const playing = !audio.paused;
-  fill(ui.play, icon(playing ? "pause" : "play"));
+  fill(ui.play, icon(playing ? "pause" : "play_arrow", 24, true));
   ui.play.setAttribute("aria-label", playing ? "Pause" : "Play");
   ui.play.title = playing ? "Pause" : "Play";
 }

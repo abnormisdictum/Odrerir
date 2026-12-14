@@ -4,7 +4,7 @@ import { get } from "../api.js";
 import * as player from "./player.js";
 import { libraryData, canBuy } from "./library-data.js";
 import { trackRow, personCard, shelf, buyButton, avatar, personName, followButton, highlight } from "./parts.js";
-import { icon } from "./icons.js";
+import { icon } from "../icons.js";
 
 export async function page(parts, me, params) {
   const lib = await libraryData(me);

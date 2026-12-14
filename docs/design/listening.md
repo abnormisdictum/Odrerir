@@ -14,6 +14,8 @@ Listeners find music, follow artists and each other, and play what they bought, 
 
 Covers and pictures are gradients made from each track's or person's id, so nothing has to be uploaded.
 
+Every menu item has a Material Symbols icon (Google, Apache License 2.0; only the icons used are copied into `web/static/js/icons.js`, so nothing loads from elsewhere). The side bar collapses to a rail of icons with the button next to the logo; each device remembers the choice. On phones the side bar is a menu instead.
+
 ## Privacy between members
 
 - People see each other's **name** only. Emails are never shown on these pages and never searched, so they cannot be guessed. A person without a name shows as "Unnamed member", and an artist without one as "Unnamed artist" in the store (this also changed the store, which used to show the email).

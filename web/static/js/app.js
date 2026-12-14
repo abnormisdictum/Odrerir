@@ -19,7 +19,7 @@ import * as search from "./listen/search.js";
 import * as library from "./listen/library.js";
 import * as person from "./listen/person.js";
 import * as player from "./listen/player.js";
-import { icon } from "./listen/icons.js";
+import { icon } from "./icons.js";
 
 export const state = { me: null };
 
@@ -96,63 +96,96 @@ export function go(hash) {
   else location.hash = hash;
 }
 
+// The side bar can shrink to a rail of icons; the choice is kept on this
+// device.
+const RAIL_KEY = "odrerir.nav";
+function railed() {
+  try { return localStorage.getItem(RAIL_KEY) === "rail"; } catch { return false; }
+}
+function setRailed(on) {
+  try { localStorage.setItem(RAIL_KEY, on ? "rail" : "full"); } catch { /* storage blocked */ }
+}
+
 // shell is the signed-in layout: navigation plus the page. Listening
 // comes first (Home, Search, Your library); making, selling and running
 // the organization follow.
 function shell(me, parts, content) {
   const here = "#/" + parts.join("/");
-  const link = (href, label, ic) => h("a", { class: "item" + (ic ? " main-item" : ""), href, "aria-current": here === href ? "page" : null },
-    ic && icon(ic, 22), h("span", {}, label));
+  const link = (href, label, ic) => {
+    const current = here === href;
+    return h("a", { class: "item", href, title: label, "aria-current": current ? "page" : null },
+      icon(ic, 24, current), h("span", { class: "item-label" }, label));
+  };
+  const section = (label) => h("p", { class: "label section" }, h("span", { class: "item-label" }, label));
   const member = Boolean(me.user.org_id);
+  const org = me.user.org_id;
   const music = [
-    has(me, "buy") && link("#/store", "Store"),
-    member && link("#/purchases", "Orders"),
-    member && link("#/files", "My files"),
-    isReviewer(me) && link("#/reviews", "Reviews"),
-    has(me, "sell") && link("#/selling", "Selling"),
-    me.user.role !== "org_admin" && has(me, "books") && [link("#/sales", "Sales"), link("#/books", "Books")],
-    me.user.role !== "org_admin" && (me.features || []).includes("runs_view") && link("#/runs", "Workflow runs"),
+    has(me, "buy") && link("#/store", "Store", "shopping_bag"),
+    member && link("#/purchases", "Orders", "receipt_long"),
+    member && link("#/files", "My files", "folder"),
+    isReviewer(me) && link("#/reviews", "Reviews", "rate_review"),
+    has(me, "sell") && link("#/selling", "Selling", "sell"),
+    me.user.role !== "org_admin" && has(me, "books") && [link("#/sales", "Sales", "point_of_sale"), link("#/books", "Books", "menu_book")],
+    me.user.role !== "org_admin" && (me.features || []).includes("runs_view") && link("#/runs", "Workflow runs", "account_tree"),
   ];
+  const shellEl = h("div", { class: "shell" + (railed() ? " rail" : "") });
+  const collapse = h("button", { class: "icon-btn collapse", type: "button", onclick: () => {
+    const on = shellEl.classList.toggle("rail");
+    setRailed(on);
+    showCollapse();
+  } });
+  const showCollapse = () => {
+    const on = shellEl.classList.contains("rail");
+    const label = on ? "Expand the side bar" : "Collapse the side bar";
+    collapse.replaceChildren(icon(on ? "left_panel_open" : "left_panel_close"));
+    collapse.setAttribute("aria-label", label);
+    collapse.title = label;
+    collapse.setAttribute("aria-expanded", String(!on));
+  };
+  showCollapse();
   const nav = h("nav", { class: "nav", "aria-label": "Main" },
     h("div", { class: "nav-head" },
-      h("a", { class: "brand", href: "#/" }, h("span", { class: "brand-mark", "aria-hidden": "true" }), h("span", { class: "brand-name" }, "Odrerir")),
-      h("button", { class: "btn secondary small nav-toggle", type: "button", "aria-expanded": "false",
-        onclick: (e) => { const open = nav.classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", open); } }, "Menu")),
+      h("a", { class: "brand", href: "#/", title: "Odrerir" }, h("span", { class: "brand-mark", "aria-hidden": "true" }), h("span", { class: "brand-name" }, "Odrerir")),
+      collapse,
+      h("button", { class: "icon-btn nav-toggle", type: "button", "aria-expanded": "false", "aria-label": "Menu", title: "Menu",
+        onclick: (e) => { const open = nav.classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", open); } }, icon("menu"))),
     h("div", { class: "links" },
       link("#/", "Home", "home"),
       member && link("#/search", "Search", "search"),
-      member && link("#/library", "Your library", "library"),
-      music.flat().some(Boolean) && h("p", { class: "label section" }, "Music"),
+      member && link("#/library", "Your library", "library_music"),
+      music.flat().some(Boolean) && section("Music"),
       music,
-      me.user.org_id && me.user.role === "org_admin" && [
-        h("p", { class: "label section" }, me.org_name || "Organization"),
-        link(`#/orgs/${me.user.org_id}/users`, "People"),
-        link(`#/orgs/${me.user.org_id}/workflow`, "Upload workflow"),
-        link(`#/orgs/${me.user.org_id}/permissions`, "Permissions"),
-        link(`#/orgs/${me.user.org_id}/runs`, "Workflow runs"),
-        link(`#/orgs/${me.user.org_id}/store`, "Store settings"),
-        link(`#/orgs/${me.user.org_id}/sales`, "Sales"),
-        link(`#/orgs/${me.user.org_id}/books`, "Books"),
-        link(`#/orgs/${me.user.org_id}/settings`, "Security policy"),
-        link(`#/orgs/${me.user.org_id}/sso`, "Single sign-on"),
-        link(`#/orgs/${me.user.org_id}/backup`, "Backup and restore"),
-        link(`#/orgs/${me.user.org_id}/audit`, "Activity log"),
+      org && me.user.role === "org_admin" && [
+        section(me.org_name || "Organization"),
+        link(`#/orgs/${org}/users`, "People", "group"),
+        link(`#/orgs/${org}/workflow`, "Upload workflow", "schema"),
+        link(`#/orgs/${org}/permissions`, "Permissions", "admin_panel_settings"),
+        link(`#/orgs/${org}/runs`, "Workflow runs", "account_tree"),
+        link(`#/orgs/${org}/store`, "Store settings", "storefront"),
+        link(`#/orgs/${org}/sales`, "Sales", "point_of_sale"),
+        link(`#/orgs/${org}/books`, "Books", "menu_book"),
+        link(`#/orgs/${org}/settings`, "Security policy", "shield_lock"),
+        link(`#/orgs/${org}/sso`, "Single sign-on", "key"),
+        link(`#/orgs/${org}/backup`, "Backup and restore", "settings_backup_restore"),
+        link(`#/orgs/${org}/audit`, "Activity log", "history"),
       ],
       isSys(me) && [
-        h("p", { class: "label section" }, "System"),
-        link("#/system/orgs", "Organizations"),
-        link("#/system/admins", "System admins"),
-        link("#/system/server", "Server settings"),
-        link("#/system/storage", "Storage"),
-        link("#/system/backup", "Backup and restore"),
-        link("#/system/audit", "Activity log"),
+        section("System"),
+        link("#/system/orgs", "Organizations", "domain"),
+        link("#/system/admins", "System admins", "shield_person"),
+        link("#/system/server", "Server settings", "dns"),
+        link("#/system/storage", "Storage", "database"),
+        link("#/system/backup", "Backup and restore", "settings_backup_restore"),
+        link("#/system/audit", "Activity log", "history"),
       ],
       h("div", { class: "spacer" }),
-      member && link(`#/people/${me.user.id}`, "Your profile"),
-      link("#/account", "Your account"),
-      h("p", { class: "small muted" }, me.user.email),
-      h("button", { class: "btn secondary small", type: "button", onclick: logout }, "Sign out")));
-  return h("div", { class: "shell" }, nav, h("main", { id: "main" }, content));
+      member && link(`#/people/${me.user.id}`, "Your profile", "account_circle"),
+      link("#/account", "Your account", "manage_accounts"),
+      h("p", { class: "small muted nav-email" }, me.user.email),
+      h("button", { class: "item signout", type: "button", title: "Sign out", onclick: logout },
+        icon("logout"), h("span", { class: "item-label" }, "Sign out"))));
+  shellEl.append(nav, h("main", { id: "main" }, content));
+  return shellEl;
 }
 
 export async function logout() {

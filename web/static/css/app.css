@@ -122,19 +122,14 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
 .brand { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-6); text-decoration: none; color: var(--ink); }
 .brand-mark { width: 28px; height: 28px; border-radius: 50%; border: 4px solid var(--accent); position: relative; }
 .brand-name { font-family: var(--font-display); font-weight: 600; font-size: 22px; }
-.nav a.item {
-  display: block; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
-  color: var(--ink); text-decoration: none;
-}
-.nav a.item:hover { background: var(--surface-raised); }
-.nav a.item[aria-current="page"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--ink); font-weight: 600; }
+.nav a.item[aria-current="page"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .nav .section { margin-top: var(--space-4); padding: 0 var(--space-3); }
 .nav .spacer { flex: 1; }
 .nav .nav-toggle { display: none; }
 main { padding: var(--space-12); max-width: 1100px; width: 100%; }
 
 @media (max-width: 800px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: minmax(0, 1fr); }
   .nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: var(--space-3) var(--space-4); }
   .nav .brand { margin: 0; }
   .nav-head { display: flex; justify-content: space-between; align-items: center; }
@@ -464,9 +459,40 @@ ul.plain { list-style: none; padding: 0; margin: 0; }
    through the DOM), so no images are needed.
    --------------------------------------------------------------------- */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.nav a.main-item { display: flex; align-items: center; gap: var(--space-3); font-weight: 600; font-size: 15px; color: var(--ink-muted); }
-.nav a.main-item[aria-current="page"], .nav a.main-item:hover { color: var(--ink); }
-.nav a.main-item[aria-current="page"] .icon { color: var(--accent); }
+/* Side bar items: a Material Symbol and a label. Collapsed (.rail), only
+   the icons show; labels stay for screen readers and as tooltips. */
+.nav .item {
+  display: flex; align-items: center; gap: var(--space-3); width: 100%;
+  padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
+  color: var(--ink-muted); text-decoration: none; font: inherit; font-size: 15px; text-align: left;
+  background: transparent; border: 0; cursor: pointer; white-space: nowrap;
+}
+.nav .item .icon { flex: none; }
+.nav .item:hover { background: var(--surface-raised); color: var(--ink); }
+.nav a.item[aria-current="page"] { color: var(--ink); font-weight: 600; }
+.nav a.item[aria-current="page"] .icon { color: var(--accent); }
+.nav-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-6); }
+.nav-head .brand { margin: 0; }
+.nav .links { overflow-y: auto; overflow-x: hidden; }
+.nav .nav-email { margin: var(--space-2) var(--space-3); overflow: hidden; text-overflow: ellipsis; }
+.shell { transition: grid-template-columns 160ms; }
+.shell.rail { grid-template-columns: 76px minmax(0, 1fr); }
+.shell.rail .nav { padding-left: var(--space-3); padding-right: var(--space-3); }
+.shell.rail .nav-head { flex-direction: column; gap: var(--space-3); }
+.shell.rail .brand-name, .shell.rail .nav-email { display: none; }
+.shell.rail .item { justify-content: center; padding: var(--space-2); }
+.shell.rail .item-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.shell.rail .nav .section { border-top: 1px solid var(--line); margin: var(--space-3) var(--space-2) var(--space-2); padding: 0; height: 0; }
+.nav .collapse { flex: none; }
+@media (max-width: 800px) {
+  .nav .collapse { display: none; }
+  .shell.rail { grid-template-columns: minmax(0, 1fr); }
+  .shell.rail .brand-name, .shell.rail .nav-email { display: initial; }
+  .shell.rail .item { justify-content: flex-start; padding: var(--space-2) var(--space-3); }
+  .shell.rail .item-label { position: static; width: auto; height: auto; clip-path: none; }
+  .shell.rail .nav .section { border: 0; height: auto; margin-top: var(--space-4); padding: 0 var(--space-3); }
+  .shell.rail .nav-head { flex-direction: row; }
+}
 .notice { background: color-mix(in srgb, var(--accent) 10%, var(--surface-raised)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
   border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); }
 main > section + section, main > .shelf, main > section.stack { margin-bottom: var(--space-8); }
