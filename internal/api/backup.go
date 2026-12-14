@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/abnormisdictum/odrerir/internal/backup"
+	"github.com/abnormisdictum/odrerir/internal/billing"
 	"github.com/abnormisdictum/odrerir/internal/permissions"
 	"github.com/abnormisdictum/odrerir/internal/settings"
 	"github.com/abnormisdictum/odrerir/internal/store"
@@ -50,6 +51,12 @@ func (a *API) orgBackup(r *http.Request, o store.Org, sec *backup.Secrets) (back
 	}
 	if err := a.groupsBackup(r, o.ID, &out); err != nil {
 		return out, err
+	}
+	if data, err := a.store.OrgBilling(r.Context(), o.ID); err != nil {
+		return out, err
+	} else if data != nil {
+		b, _ := billing.Parse(data)
+		out.Billing = &b
 	}
 	p, err := a.store.SSOProviderFor(r.Context(), o.ID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -231,6 +238,11 @@ func (a *API) restoreOrg(r *http.Request, c *store.Context, org *store.Org, b ba
 	}
 	if grants != nil {
 		if err := a.savePermissions(r, c, org.ID, grants); err != nil {
+			return err
+		}
+	}
+	if b.Billing != nil {
+		if err := a.saveBilling(r, c, org.ID, *b.Billing); err != nil {
 			return err
 		}
 	}

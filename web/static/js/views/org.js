@@ -6,6 +6,7 @@ import { backupCards } from "./server.js";
 import * as wf from "./workflow.js";
 import * as perms from "./permissions.js";
 import * as runs from "./runs.js";
+import * as billing from "./billing.js";
 
 const roleLabel = { org_admin: "Admin", user: "Member" };
 
@@ -14,7 +15,7 @@ export const ROLES = [
   ["artist", "Artist", "Uploads music."],
   ["editor", "Editor", "Reviews uploads at editor steps of the workflow."],
   ["moderator", "Moderator", "Reviews uploads at moderation steps of the workflow."],
-  ["listener", "Listener", "Listens to published music."],
+  ["listener", "Listener", "Buys and listens to published music."],
   ["bot", "Bot", "An automated account (coming later)."],
 ];
 
@@ -74,14 +75,15 @@ export async function page(parts) {
   const info = await get(`/orgs/${orgID}`);
   const org = info.org;
   const base = `/orgs/${orgID}`;
-  const tabs = { users, workflow: wf.page, permissions: perms.page, runs: (b, o) => runs.page(o.id), settings, sso, backup, audit };
+  const tabs = { users, workflow: wf.page, permissions: perms.page, runs: (b, o) => runs.page(o.id),
+    store: billing.settings, sales: (b, o) => billing.sales(o.id), books: (b, o) => billing.books(o.id), settings, sso, backup, audit };
   const render = tabs[tab] || users;
   const here = `#/orgs/${orgID}/${tab}`;
   const tabLink = (id, label) => h("a", { class: "btn secondary small", href: `#/orgs/${orgID}/${id}`, "aria-current": here === `#/orgs/${orgID}/${id}` ? "page" : null }, label);
   return [
     h("p", { class: "label" }, org.name, org.disabled ? " (disabled)" : ""),
     state.me.user.sysadmin && h("nav", { class: "row tabs", "aria-label": "Organization" },
-      tabLink("users", "People"), tabLink("workflow", "Upload workflow"), tabLink("permissions", "Permissions"), tabLink("runs", "Workflow runs"), tabLink("settings", "Security policy"), tabLink("sso", "Single sign-on"), tabLink("backup", "Backup and restore"), tabLink("audit", "Activity log")),
+      tabLink("users", "People"), tabLink("workflow", "Upload workflow"), tabLink("permissions", "Permissions"), tabLink("runs", "Workflow runs"), tabLink("store", "Store settings"), tabLink("sales", "Sales"), tabLink("books", "Books"), tabLink("settings", "Security policy"), tabLink("sso", "Single sign-on"), tabLink("backup", "Backup and restore"), tabLink("audit", "Activity log")),
     await render(base, org, info),
   ];
 }

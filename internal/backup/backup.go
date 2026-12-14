@@ -7,6 +7,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/abnormisdictum/odrerir/internal/billing"
 	"github.com/abnormisdictum/odrerir/internal/permissions"
 	"github.com/abnormisdictum/odrerir/internal/workflow"
 )
@@ -46,6 +47,9 @@ type Organization struct {
 	Permissions permissions.Grants `yaml:"permissions,omitempty"`
 	// Groups are the organization's own groups (not who is in them).
 	Groups []Group `yaml:"groups,omitempty"`
+	// Billing is the store: currency, platform fee and payment providers.
+	// Artists' own provider accounts are not included.
+	Billing *billing.Settings `yaml:"billing,omitempty"`
 }
 
 // Group is one of an organization's own groups.

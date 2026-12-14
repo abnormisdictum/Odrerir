@@ -18,7 +18,7 @@ What we care about:
 
 ## Status
 
-The platform foundation is in place: a multi-tenant server with a web interface, accounts for system administrators, organization administrators and members, two-factor authentication, single sign-on, file storage (SeaweedFS) with optional backup copies, guided setup and settings backups, all managed in the browser. Members have an encrypted folder (**My files**) where any audio file is split into chunks and encrypted in the browser before upload; see [encrypted files](docs/design/files.md). Org admins design the upload workflow (reviews by editors and moderators) in a flow graph editor and give members roles; see [workflow](docs/design/workflow.md). They choose which groups may use which feature (least privilege: a deny wins), and every workflow run is recorded step by step so admins and moderators can review and rerun it; see [permissions and workflow runs](docs/design/permissions.md). Sales, watermarking and listener playback from the [security and delivery design](docs/design/security-and-delivery.md) come next.
+The platform foundation is in place: a multi-tenant server with a web interface, accounts for system administrators, organization administrators and members, two-factor authentication, single sign-on, file storage (SeaweedFS) with optional backup copies, guided setup and settings backups, all managed in the browser. Members have an encrypted folder (**My files**) where any audio file is split into chunks and encrypted in the browser before upload; see [encrypted files](docs/design/files.md). Org admins design the upload workflow (reviews by editors and moderators) in a flow graph editor and give members roles; see [workflow](docs/design/workflow.md). They choose which groups may use which feature (least privilege: a deny wins), and every workflow run is recorded step by step so admins and moderators can review and rerun it; see [permissions and workflow runs](docs/design/permissions.md). Artists sell their published tracks through their own payment provider account (Stripe, PayPal, Mollie, or a built-in test provider), the organization can add a platform fee, and every sale is kept in double-entry books; see [store, payments and books](docs/design/billing.md). Watermarking, key delivery and listener playback from the [security and delivery design](docs/design/security-and-delivery.md) come next.
 
 How the platform is built, and why, is in [docs/design/platform.md](docs/design/platform.md), and file storage in [docs/design/storage.md](docs/design/storage.md).
 
@@ -51,7 +51,8 @@ Updating later: `docker compose pull && docker compose up -d` in the same folder
 Everything is set up in the web interface:
 
 - **System administrator:** a guided first-run setup; the web address and certificate (self-made, Let's Encrypt, or your own); post-quantum-only connections; where backup copies of files go (the bundled backup store or another S3 server); create organizations (each gets its first admin and a set-password link); add other system administrators; join an organization as a member or admin; require two-factor authentication for everyone; check and test file storage; download and restore settings backups; see the activity log for the whole platform.
-- **Organization administrator:** a guided setup at first sign-in; add people and give them set-password links; make them admins or members; disable them; reset a password or a lost phone; require two-factor authentication or single sign-on; keep a backup copy of the organization's files; connect an OpenID Connect identity provider (Microsoft Entra ID, Google Workspace, Okta, Keycloak and others); download and restore the organization's settings; see its activity log.
+- **Organization administrator:** a guided setup at first sign-in; add people and give them set-password links; make them admins or members; open the store (currency, a percentage or flat platform fee, which payment providers artists may use); see every sale, refund it, and keep the books (trial balance, journal as CSV, fees owed by artists); disable them; reset a password or a lost phone; require two-factor authentication or single sign-on; keep a backup copy of the organization's files; connect an OpenID Connect identity provider (Microsoft Entra ID, Google Workspace, Okta, Keycloak and others); download and restore the organization's settings; see its activity log.
+- **Artists and listeners:** artists connect their own payment provider account and put published tracks on sale; listeners buy them on the provider's own page and find them in **My purchases**.
 - **Everyone:** a short welcome at first sign-in; change name and password; turn two-factor authentication on or off (unless required); see and end sessions; choose a light, dark or system theme with one of 20 accent colours.
 
 ### Settings backups
@@ -86,9 +87,11 @@ go test ./...
 go build ./cmd/odrerir
 ```
 
+The store tests (orders, books, refunds) need an empty PostgreSQL database: set `ODRERIR_TEST_DATABASE_URL` to its address; without it they are skipped.
+
 GitHub Actions run on every pull request and every push to `main`:
 
-- **Test** (`.github/workflows/test.yml`): module checks, formatting, `go vet`, all tests with the race detector, and `govulncheck` for known vulnerabilities.
+- **Test** (`.github/workflows/test.yml`): module checks, formatting, `go vet`, all tests with the race detector (the store tests against a throwaway PostgreSQL), and `govulncheck` for known vulnerabilities.
 - **Docker image** (`.github/workflows/docker.yml`): starts the whole stack with `docker compose` and waits until it is healthy, then builds the image for amd64 and arm64. On `main` it publishes `ghcr.io/abnormisdictum/odrerir:edge`; a version tag such as `v1.2.0` publishes `:1.2.0` and `:1.2`.
 
 ## Contributing

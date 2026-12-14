@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/abnormisdictum/odrerir/internal/auth"
@@ -45,7 +46,11 @@ func securityHeaders(next http.Handler) http.Handler {
 // Browsers always send Origin on POST, PUT, PATCH and DELETE.
 func (a *API) sameOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && !a.allowedOrigin(r.Header.Get("Origin"), r.Host) {
+		// Payment providers' notifications come from their servers, not a
+		// browser; they carry no cookie and change nothing by themselves
+		// (the server asks the provider what happened).
+		notify := r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, notifyPrefix)
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !notify && !a.allowedOrigin(r.Header.Get("Origin"), r.Host) {
 			fail(w, http.StatusForbidden, "Cross-site request refused.")
 			return
 		}

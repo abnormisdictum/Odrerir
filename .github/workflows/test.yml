@@ -18,6 +18,18 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # A throwaway database for the store tests (books, orders, refunds).
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: odrerir_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ODRERIR_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/odrerir_test?sslmode=disable
     steps:
       # Actions are pinned to exact commits so a moved tag cannot change what runs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
