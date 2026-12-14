@@ -80,7 +80,7 @@ func serve() error {
 	replication.EnsureBuckets(ctx, st, files)
 	go replication.Run(ctx, st, files, 30*time.Second)
 
-	go cleanup(ctx, st)
+	go cleanup(ctx, st, a)
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
@@ -115,14 +115,16 @@ func (tlsErrorFilter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// cleanup deletes expired sessions and links every 10 minutes.
-func cleanup(ctx context.Context, st *store.Store) {
+// cleanup deletes expired sessions and links, and abandoned uploads, every
+// 10 minutes.
+func cleanup(ctx context.Context, st *store.Store, a *api.API) {
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
 	for {
 		if err := st.DeleteExpired(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("cleanup", "err", err)
 		}
+		a.CleanupUploads(ctx)
 		select {
 		case <-ctx.Done():
 			return

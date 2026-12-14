@@ -17,10 +17,11 @@ import (
 // HTTPS, for this exact host, on path /.
 const cookieName = "__Host-odrerir"
 
-// csp allows only this server's own scripts, styles, images and fonts.
+// csp allows only this server's own scripts, styles, images and fonts,
+// and audio the page decrypted itself (blob: URLs).
 // Trusted Types forbid writing HTML strings into the page, which closes
 // off most cross-site scripting.
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; font-src 'self'; " +
 	"connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; " +
 	"require-trusted-types-for 'script'; trusted-types 'none'"
 
@@ -55,7 +56,11 @@ func (a *API) sameOrigin(next http.Handler) http.Handler {
 // limitByIP applies the general per-address request limit.
 func (a *API) limitByIP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !a.generalLimit.Allow(clientIP(r)) {
+		limit := a.generalLimit
+		if isChunkPath(r.URL.Path) {
+			limit = a.chunkLimit // a large file is many small requests
+		}
+		if !limit.Allow(clientIP(r)) {
 			fail(w, http.StatusTooManyRequests, "Too many requests. Please slow down.")
 			return
 		}
@@ -80,6 +85,9 @@ func logRequests(next http.Handler) http.Handler {
 		rand.Read(id)
 		w.Header().Set("X-Request-Id", hex.EncodeToString(id))
 		next.ServeHTTP(sw, r)
+		if sw.status < 400 && isChunkPath(r.URL.Path) {
+			return // a large file is thousands of chunk requests; log only failures
+		}
 		slog.Info("http", "id", hex.EncodeToString(id), "method", r.Method, "path", r.URL.Path,
 			"status", sw.status, "ms", time.Since(start).Milliseconds(), "ip", clientIP(r))
 	})

@@ -8,6 +8,7 @@ import * as account from "./views/account.js";
 import * as org from "./views/org.js";
 import * as system from "./views/system.js";
 import * as firstrun from "./views/firstrun.js";
+import * as files from "./views/files.js";
 
 export const state = { me: null };
 
@@ -33,6 +34,7 @@ const publicRoutes = {
 const routes = {
   "": [home, () => true],
   account: [account.page, () => true],
+  files: [files.page, (me) => Boolean(me.user.org_id)],
   orgs: [org.page, (me, parts) => isSys(me) || (me.user.role === "org_admin" && me.user.org_id === parts[1])],
   system: [system.page, isSys],
 };
@@ -80,6 +82,7 @@ function shell(me, parts, content) {
         onclick: (e) => { const open = nav.classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", open); } }, "Menu")),
     h("div", { class: "links" },
       link("#/", "Home"),
+      me.user.org_id && link("#/files", "My files"),
       link("#/account", "Your account"),
       me.user.org_id && me.user.role === "org_admin" && [
         h("p", { class: "label section" }, me.org_name || "Organization"),

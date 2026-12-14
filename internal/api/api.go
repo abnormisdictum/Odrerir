@@ -30,6 +30,7 @@ type API struct {
 	generalLimit *ratelimit.Limiter // every request, per IP
 	authLimit    *ratelimit.Limiter // sign-in attempts, per IP
 	mfaLimit     *ratelimit.Limiter // second-factor attempts, per session
+	chunkLimit   *ratelimit.Limiter // file chunk uploads and downloads, per IP
 }
 
 // Options are what the API is built from.
@@ -54,6 +55,7 @@ func New(o Options) *API {
 		generalLimit: ratelimit.New(300, 200*time.Millisecond),
 		authLimit:    ratelimit.New(10, 30*time.Second),
 		mfaLimit:     ratelimit.New(5, time.Minute),
+		chunkLimit:   ratelimit.New(2000, time.Millisecond), // about 64 MB/s
 	}
 	a.bootstrap.Store(o.Bootstrap)
 	none := ""
@@ -90,6 +92,17 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/me/sessions", a.full(a.listSessions))
 	m.Handle("DELETE /api/v1/me/sessions/{id}", a.full(a.deleteSession))
 	m.Handle("POST /api/v1/me/setup-done/{what}", a.full(a.finishSetup))
+
+	// The caller's encrypted folder.
+	m.Handle("GET /api/v1/me/keys", a.full(a.getKeys))
+	m.Handle("POST /api/v1/me/keys", a.full(a.createKeys))
+	m.Handle("PUT /api/v1/me/keys/bundle", a.full(a.putBundle))
+	m.Handle("GET /api/v1/me/files", a.full(a.listFiles))
+	m.Handle("POST /api/v1/me/files", a.full(a.createFile))
+	m.Handle("PUT /api/v1/me/files/{id}/chunks/{n}", a.full(a.putChunk))
+	m.Handle("GET /api/v1/me/files/{id}/chunks/{n}", a.full(a.getChunk))
+	m.Handle("POST /api/v1/me/files/{id}/finish", a.full(a.finishFile))
+	m.Handle("DELETE /api/v1/me/files/{id}", a.full(a.deleteFile))
 
 	// Organization administration (org admins for their own org, and sysadmins).
 	m.Handle("GET /api/v1/orgs/{org}", a.orgAdmin(a.getOrg))

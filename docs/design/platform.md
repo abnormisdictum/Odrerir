@@ -91,7 +91,7 @@ Everything an administrator decides is set in the web interface and kept in the 
 
 ## 8. Not done yet
 
-- Object storage (SeaweedFS) is wired in with optional backup copies and failover (see [storage.md](storage.md)), but nothing uploads files yet. That arrives with the upload pipeline.
+- Object storage (SeaweedFS) is wired in with optional backup copies and failover (see [storage.md](storage.md)), and holds each member's encrypted files (see [files.md](files.md)).
 - No email: set-password links are shown to the administrator to pass on.
 - Passkeys (WebAuthn) are not offered yet.
 - Rate limits are kept per server; with several servers each keeps its own (account lockout is in the database and is shared).
