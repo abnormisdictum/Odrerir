@@ -70,7 +70,7 @@ Requests are always accepted at the address the browser used, and any name other
 
 Back up the Docker volumes `secrets`, `pgdata` and `storage` together: `secrets` holds the master key that protects two-factor secrets, private keys and SSO client secrets.
 
-Two settings stay outside the web interface, because they are about the machine rather than Odrerir: the port (`ODRERIR_PORT`, default 8443) and a read-only database replica (`ODRERIR_DB_READ_URL`). Put them in a file named `.env` next to `compose.yaml` if you need them.
+A few settings are about the machine rather than Odrerir, so they stay outside the web interface. All of them are in the [`.env`](.env) file next to `compose.yaml`, and `compose.yaml` itself holds none. That file is the only one to edit, and each setting is explained in it. You may change the port (`ODRERIR_PORT`, default 8443), the starting address, a read-only database replica (`ODRERIR_DB_READ_URL`) and the image versions. The rest connects the containers and should stay as it is. After a change, run `docker compose up -d` again. `.env` holds no secrets: passwords and keys are made on the first start and kept in the `secrets` volume.
 
 ### Growing later
 
