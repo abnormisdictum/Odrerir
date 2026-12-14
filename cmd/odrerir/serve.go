@@ -179,17 +179,18 @@ func targetConfig(t config.S3Target) storage.TargetConfig {
 	}
 }
 
-// printWelcome says where to finish setting up a new server.
+// printWelcome says where to finish setting up a new server. The port is
+// the one on the host (ODRERIR_PORT in .env), not the one in the container.
 func printWelcome(publicURL string) {
 	fmt.Printf(`
   ==============================================================
-    Welcome to Odrerir. Open https://<this server's address>:8443
+    Welcome to Odrerir. Open https://<this server's address>:%s
     (or %s) in a browser now: set the base URL and create the
     first system administrator. Until then, whoever opens the
     page first can do it, so finish this step right away.
   ==============================================================
 
-`, publicURL)
+`, config.Env("ODRERIR_PORT", "8443"), publicURL)
 }
 
 // certCache keeps the web certificates in the database, sealed.
