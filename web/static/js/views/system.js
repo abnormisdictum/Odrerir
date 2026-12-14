@@ -3,9 +3,10 @@ import { h, form, field, toast, copyBox, date } from "../dom.js";
 import { get, post, patch, put } from "../api.js";
 import { state } from "../app.js";
 import { auditTable } from "./org.js";
+import * as server from "./server.js";
 
 export async function page(parts) {
-  const tabs = { orgs, admins, settings, storage, audit };
+  const tabs = { orgs, admins, settings: server.page, server: server.page, storage, backup: server.backupsPage, audit };
   return (tabs[parts[1]] || orgs)();
 }
 
@@ -103,24 +104,6 @@ function membership(u, orgList, orgName) {
     }));
 }
 
-async function settings() {
-  const s = await get("/system/settings");
-  return h("div", {},
-    h("h1", {}, "Security policy"),
-    h("section", { class: "card" },
-      form([
-        h("label", { class: "check" }, h("input", { type: "checkbox", name: "require_mfa", checked: s.require_mfa }),
-          h("span", {}, h("strong", {}, "Require two-factor authentication for everyone"), h("br"),
-            h("span", { class: "small muted" }, "Applies to every organization, on top of their own policy. Single sign-on users are covered by their identity provider."))),
-        h("p", { class: "small muted" }, "To require single sign-on for an organization, open it from Organizations and use its security policy."),
-        h("label", { class: "check" }, h("input", { type: "checkbox", name: "replicate_all", checked: s.replicate_all }),
-          h("span", {}, h("strong", {}, "Keep a backup copy of every organization's files"), h("br"),
-            h("span", { class: "small muted" }, "Needs a backup store (see Storage). When off, each organization's admins can still choose it for their own files."))),
-      ], "Save policy", async (data) => {
-        await put("/system/settings", { require_mfa: data.require_mfa === "on", replicate_all: data.replicate_all === "on" });
-        toast("Policy saved.");
-      })));
-}
 
 // storage shows where files are kept and whether each store answers.
 async function storage() {
@@ -146,7 +129,7 @@ async function storage() {
         } finally { btn.disabled = false; }
       } }, "Test storage")),
       result),
-    h("p", { class: "small muted" }, "How to add storage servers or a backup store is described in the README, under Storage."));
+    h("p", { class: "small muted" }, "Choose the backup store under Server settings."));
 }
 
 async function audit() {

@@ -18,82 +18,61 @@ What we care about:
 
 ## Status
 
-The platform foundation is in place: a multi-tenant server with a web interface, accounts for system administrators, organization administrators and members, two-factor authentication, single sign-on, and file storage (SeaweedFS) with optional backup copies. The music pipeline (upload, encryption, purchase and playback) described in the [security and delivery design](docs/design/security-and-delivery.md) is the next step and is not built yet.
+The platform foundation is in place: a multi-tenant server with a web interface, accounts for system administrators, organization administrators and members, two-factor authentication, single sign-on, file storage (SeaweedFS) with optional backup copies, guided setup and settings backups, all managed in the browser. The music pipeline (upload, encryption, purchase and playback) described in the [security and delivery design](docs/design/security-and-delivery.md) is the next step and is not built yet.
 
 How the platform is built, and why, is in [docs/design/platform.md](docs/design/platform.md), and file storage in [docs/design/storage.md](docs/design/storage.md).
 
 ## Try it on your computer
 
-You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker Engine with Compose) and nothing else.
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and nothing else. No command line is needed.
 
-1. Download this repository and open a terminal in its folder.
-2. Start everything:
+1. Download this repository: on GitHub, press **Code**, then **Download ZIP**, and unzip it.
+2. Start Docker Desktop.
+3. In the unzipped folder, double-click:
+   - **Start Odrerir.command** on a Mac (the first time, right-click it and choose **Open**, because it is not from the App Store),
+   - **Start Odrerir.bat** on Windows,
+   - **start-odrerir.sh** on Linux.
 
-   ```
-   docker compose up -d
-   ```
+   The first start downloads Odrerir and takes a few minutes. It creates all passwords, keys and certificates by itself. When it is ready, your browser opens <https://localhost:8443>.
+4. Create the system administrator account on the welcome page. **Do this right away:** until it exists, whoever opens the page first can create it.
+5. A guided setup follows: your two-factor authentication, your name and colours, the server's web address and certificate, connection security, backup copies of files, and your first organization. At the end it offers a settings backup to download.
 
-   The first start takes a few minutes while the server is built. It creates all passwords, keys and certificates by itself; there is nothing to fill in.
-3. Find the one-time setup link:
+Your browser will warn that the certificate is not trusted. That is expected at first: the server made its own certificate. Choose to continue. In the guided setup (or later under **System → Server settings**) you can switch to a free Let's Encrypt certificate or upload your own.
 
-   ```
-   docker compose logs app
-   ```
+Use a current browser: Chrome or Edge 131+, Firefox 132+, or Safari 26+. Older browsers cannot connect, because the server only accepts post-quantum key exchange. You can allow older browsers under **Server settings**, without post-quantum protection for them.
 
-   It looks like `https://localhost:8443/#/bootstrap/...`. Open it, and create the system administrator account.
-4. Sign in at <https://localhost:8443>. You will be asked to set up two-factor authentication with an authenticator app; system administrators always use it.
-
-Your browser will warn that the certificate is not trusted. That is expected on your own computer: the server made its own certificate. Choose to continue. On a real server, use a real certificate (see below).
-
-Use a current browser: Chrome or Edge 131+, Firefox 132+, or Safari 26+. Older browsers cannot connect, because the server only accepts post-quantum key exchange (see below).
-
-To stop: `docker compose down`. Your data stays in Docker volumes; `docker compose down -v` deletes it for good.
+To stop Odrerir, stop it in Docker Desktop (Containers → odrerir → Stop). Your data stays. Deleting the odrerir volumes in Docker Desktop deletes the data for good.
 
 ### What you can do
 
-- **System administrator:** create organizations (each gets its first admin and a one-time set-password link), add other system administrators, join an organization as a member or admin, require two-factor authentication for everyone, check and test file storage, require a backup copy of every organization's files, see the activity log for the whole platform.
-- **Organization administrator:** add people and give them set-password links, make them admins or members, disable them, reset a password or a lost phone, require two-factor authentication or single sign-on for the organization, keep a backup copy of the organization's files (once a backup store is set up), connect an OpenID Connect identity provider (Microsoft Entra ID, Google Workspace, Okta, Keycloak and others), see the organization's activity log.
-- **Everyone:** change name and password, turn two-factor authentication on or off (unless required), see and end sessions, and choose a light, dark or system theme with one of 20 accent colours.
+Everything is set up in the web interface:
+
+- **System administrator:** a guided first-run setup; the web address and certificate (self-made, Let's Encrypt, or your own); post-quantum-only connections; where backup copies of files go (the bundled backup store or another S3 server); create organizations (each gets its first admin and a set-password link); add other system administrators; join an organization as a member or admin; require two-factor authentication for everyone; check and test file storage; download and restore settings backups; see the activity log for the whole platform.
+- **Organization administrator:** a guided setup at first sign-in; add people and give them set-password links; make them admins or members; disable them; reset a password or a lost phone; require two-factor authentication or single sign-on; keep a backup copy of the organization's files; connect an OpenID Connect identity provider (Microsoft Entra ID, Google Workspace, Okta, Keycloak and others); download and restore the organization's settings; see its activity log.
+- **Everyone:** a short welcome at first sign-in; change name and password; turn two-factor authentication on or off (unless required); see and end sessions; choose a light, dark or system theme with one of 20 accent colours.
+
+### Settings backups
+
+**Backup and restore** (for the whole platform under System, or for one organization) downloads the settings as a YAML file and restores them from one. Accounts and music files are not in it. Private keys, storage keys and single sign-on secrets are only included if you give a passphrase, and then encrypted with it (Argon2id and AES-256-GCM). Restoring applies the same checks as the settings pages.
 
 ## Running it on a server
 
-Set these before `docker compose up -d`, in a file named `.env` next to `compose.yaml`:
+Do the same as above on the server. Then, in **System → Server settings**:
 
-| Setting | What it does | Default |
-|---|---|---|
-| `ODRERIR_PUBLIC_URL` | The address people use, such as `https://music.example.org` | `https://localhost:8443` |
-| `ODRERIR_PORT` | The port on this machine | `8443` |
-| `ODRERIR_HOSTNAMES` | Names for the self-made certificate (first start only) | `localhost,127.0.0.1` |
-| `ODRERIR_TLS_CERT_FILE`, `ODRERIR_TLS_KEY_FILE` | Your own certificate and key, inside the container | the self-made one |
-| `ODRERIR_TLS_PQ_ONLY` | `false` also lets older browsers connect, without post-quantum protection | `true` |
-| `ODRERIR_DB_READ_URL` | A read-only PostgreSQL replica, when you add one | not set |
-| `ODRERIR_S3_BACKUP_ENDPOINT` | The backup file store (see Storage below) | not set |
+- Set the **web address** people will use, such as `https://music.example.org`.
+- For a **Let's Encrypt** certificate, the name must point at the server and port 443 on the internet must reach the server's port 8443 (a port forward on the router or firewall).
+- For **backup copies**, choose another S3 storage server on another machine or site, for real protection.
 
-To get a free certificate automatically from Let's Encrypt instead, set `ODRERIR_ACME_DOMAIN` to your domain, publish the server on port 443 (`ODRERIR_PORT=443`) and give it a volume for `/var/lib/odrerir/acme`.
+On the server's own computer, <https://localhost:8443> always works with the self-made certificate, even if the address or certificate is set wrong, so settings can always be repaired.
 
-Back up the `secrets` volume together with the database: it holds the master key that protects two-factor secrets and SSO client secrets. Without it those cannot be read.
+Back up the Docker volumes `secrets`, `pgdata` and `storage` together: `secrets` holds the master key that protects two-factor secrets, private keys and SSO client secrets.
 
-### Storage and backup copies
-
-Files are kept in a SeaweedFS store that starts with everything else. To also keep backup copies on a second store, and read from it when the main one is down:
-
-1. Add these two lines to `.env`:
-
-   ```
-   COMPOSE_PROFILES=backup
-   ODRERIR_S3_BACKUP_ENDPOINT=https://storage-backup:8333
-   ```
-
-2. Run `docker compose up -d` again.
-3. Sign in as a system administrator and open **Storage**: both stores should say "Working". **Test storage** writes and reads a small file in each.
-4. Turn backup copies on for everyone (System → Security policy), or let each organization's admin turn them on under its own Security policy.
-
-The bundled backup store runs on the same machine, which is good for trying it out. For real protection, run it on another machine and point `ODRERIR_S3_BACKUP_ENDPOINT` at it. Back up the `storage` volume like the database.
+Two settings stay outside the web interface, because they are about the machine rather than Odrerir: the port (`ODRERIR_PORT`, default 8443) and a read-only database replica (`ODRERIR_DB_READ_URL`). Put them in a file named `.env` next to `compose.yaml` if you need them.
 
 ### Growing later
 
 - **Database replication:** the server already keeps reads and writes on separate connection pools. Add a PostgreSQL streaming replica, set `ODRERIR_DB_READ_URL` to it, and restart.
-- **More servers:** the web server keeps no state of its own, so several copies can run behind a load balancer that passes TLS through.
+- **More servers:** the web server keeps settings in the database, not on disk, so several copies can run behind a load balancer that passes TLS through.
 
 ## For developers
 

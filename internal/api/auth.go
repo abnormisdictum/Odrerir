@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/subtle"
 	"errors"
 	"net/http"
 	"time"
@@ -150,22 +149,25 @@ func (a *API) setupPassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) bootstrapStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"needed": *a.bootstrap.Load() != ""})
+	writeJSON(w, http.StatusOK, map[string]bool{"needed": a.bootstrap.Load()})
 }
 
-// createFirstSysadmin creates the first system administrator, using the
-// one-time token printed in the server log at first start.
+// createFirstSysadmin creates the first system administrator of a new
+// server.
 func (a *API) createFirstSysadmin(w http.ResponseWriter, r *http.Request) {
 	if !a.authLimit.Allow(clientIP(r)) {
 		fail(w, http.StatusTooManyRequests, "Too many attempts. Please wait a minute.")
 		return
 	}
-	var in struct{ Token, Email, Name, Password string }
+	var in struct{ Email, Name, Password string }
 	if !decode(w, r, &in) {
 		return
 	}
-	if want := *a.bootstrap.Load(); want == "" || subtle.ConstantTimeCompare([]byte(in.Token), []byte(want)) != 1 {
-		fail(w, http.StatusForbidden, "The setup code is wrong or was already used.")
+	// The person chose: whoever opens a new server first creates the first
+	// system administrator, with no setup code. The database allows only one
+	// first administrator, so two people racing cannot both get one.
+	if !a.bootstrap.Load() {
+		fail(w, http.StatusConflict, "A system administrator already exists.")
 		return
 	}
 	email := normEmail(in.Email)
@@ -193,6 +195,5 @@ func (a *API) createFirstSysadmin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) endBootstrap() {
-	empty := ""
-	a.bootstrap.Store(&empty)
+	a.bootstrap.Store(false)
 }

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -36,7 +37,7 @@ type Identity struct {
 
 // Client talks to identity providers.
 type Client struct {
-	redirectURL string
+	redirectURL atomic.Pointer[string]
 	http        *http.Client
 
 	mu        sync.Mutex
@@ -50,8 +51,14 @@ type cached struct {
 
 // New returns a client; redirectURL is this server's callback address.
 func New(redirectURL string) *Client {
-	return &Client{redirectURL: redirectURL, http: safehttp.Client(), providers: map[string]cached{}}
+	c := &Client{http: safehttp.Client(), providers: map[string]cached{}}
+	c.SetRedirectURL(redirectURL)
+	return c
 }
+
+// SetRedirectURL changes the callback address (when the server's web
+// address changes).
+func (c *Client) SetRedirectURL(u string) { c.redirectURL.Store(&u) }
 
 func (c *Client) ctx(ctx context.Context) context.Context {
 	return oidc.ClientContext(ctx, c.http)
@@ -80,7 +87,7 @@ func (c *Client) oauth(p *oidc.Provider, cfg Config) *oauth2.Config {
 		ClientID:     cfg.ClientID,
 		ClientSecret: cfg.ClientSecret,
 		Endpoint:     p.Endpoint(),
-		RedirectURL:  c.redirectURL,
+		RedirectURL:  *c.redirectURL.Load(),
 		Scopes:       []string{oidc.ScopeOpenID, "email", "profile"},
 	}
 }

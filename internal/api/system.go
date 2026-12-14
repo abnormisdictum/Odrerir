@@ -83,31 +83,36 @@ func (a *API) putSystemSettings(w http.ResponseWriter, r *http.Request, c *store
 	if !decode(w, r, &in) {
 		return
 	}
+	if err := a.saveSystemPolicy(r, c, in); err != nil {
+		failErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, in)
+}
+
+// saveSystemPolicy checks and saves the platform policies.
+func (a *API) saveSystemPolicy(r *http.Request, c *store.Context, in store.SystemSettings) error {
 	before, err := a.store.GetSystemSettings(r.Context())
 	if err != nil {
-		internal(w, r, err)
-		return
+		return err
 	}
 	if in.ReplicateAll && !before.ReplicateAll && !a.storage.HasBackup() {
-		fail(w, http.StatusBadRequest, "Set up a backup store before requiring replication.")
-		return
+		return userError("Choose a backup store (Server settings) before requiring backup copies.")
 	}
 	if err := a.store.SetSystemSettings(r.Context(), in); err != nil {
-		internal(w, r, err)
-		return
+		return err
 	}
 	if in.ReplicateAll && !before.ReplicateAll {
 		orgs, err := a.store.ListOrgs(r.Context())
 		if err != nil {
-			internal(w, r, err)
-			return
+			return err
 		}
 		for _, o := range orgs {
 			a.queueFullSync(r, o.ID)
 		}
 	}
 	a.audit(r, nil, &c.User.ID, "system.settings", "")
-	writeJSON(w, http.StatusOK, in)
+	return nil
 }
 
 func (a *API) listSysadmins(w http.ResponseWriter, r *http.Request, c *store.Context) {

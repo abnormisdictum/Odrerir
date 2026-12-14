@@ -109,7 +109,8 @@ func TestPutWritesBackupOnlyWhenReplicated(t *testing.T) {
 	ctx := context.Background()
 	mf, main := newFake(t)
 	bf, backup := newFake(t)
-	s := &Storage{Main: main, Backup: backup}
+	s := &Storage{Main: main}
+	s.SetBackup(backup)
 	for _, tg := range []*Target{main, backup} {
 		if err := tg.EnsureBucket(ctx, Bucket("o1")); err != nil {
 			t.Fatal(err)
@@ -133,7 +134,8 @@ func TestGetFailsOverOnlyWhenReplicated(t *testing.T) {
 	ctx := context.Background()
 	mf, main := newFake(t)
 	_, backup := newFake(t)
-	s := &Storage{Main: main, Backup: backup}
+	s := &Storage{Main: main}
+	s.SetBackup(backup)
 	main.EnsureBucket(ctx, Bucket("o1"))
 	backup.EnsureBucket(ctx, Bucket("o1"))
 	s.Put(ctx, "o1", "k", []byte("data"), true)
@@ -156,7 +158,8 @@ func TestBackfillAndSyncDelete(t *testing.T) {
 	ctx := context.Background()
 	_, main := newFake(t)
 	bf, backup := newFake(t)
-	s := &Storage{Main: main, Backup: backup}
+	s := &Storage{Main: main}
+	s.SetBackup(backup)
 	main.EnsureBucket(ctx, Bucket("o1"))
 	for _, k := range []string{"a", "b", "c"} {
 		s.Put(ctx, "o1", k, []byte(k), false)

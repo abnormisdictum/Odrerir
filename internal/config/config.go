@@ -5,29 +5,26 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"strings"
 )
 
-// Config holds the server settings.
+// Config holds what the server needs before it can read its database.
+// Everything else (address, certificate, backup store, policies) is set in
+// the web interface and kept in the database.
 type Config struct {
-	PublicURL    *url.URL // where users reach the web interface, e.g. https://music.example.org
-	Listen       string   // address to listen on, e.g. :8443
-	TLSCertFile  string   // PEM certificate chain for HTTPS
-	TLSKeyFile   string   // PEM private key for HTTPS
-	ACMEDomain   string   // if set, get a certificate automatically (Let's Encrypt)
-	ACMEEmail    string
-	ACMECacheDir string
-	PQOnly       bool   // allow only the hybrid post-quantum key exchange
-	MasterKey    []byte // 32 bytes, seals secrets stored in the database
-	DBURL        string // primary (read-write) PostgreSQL URL, without password
-	DBReadURL    string // optional replica URL for reads; defaults to DBURL
-	DBPassword   string
-	DBCAFile     string // CA that signed the database certificate
+	// PublicURL is the web address to start with, until an administrator
+	// sets one in the web interface.
+	PublicURL  string
+	Listen     string // address to listen on, e.g. :8443
+	MasterKey  []byte // 32 bytes, seals secrets stored in the database
+	DBURL      string // primary (read-write) PostgreSQL URL, without password
+	DBReadURL  string // optional replica URL for reads; defaults to DBURL
+	DBPassword string
+	DBCAFile   string // CA that signed the database certificate
 
-	S3       S3Target  // main object store (required)
-	S3Backup *S3Target // optional separate backup store
+	S3            S3Target  // main object store (required)
+	BundledBackup *S3Target // the backup store shipped alongside, if any
 }
 
 // S3Target is one S3-compatible endpoint.
@@ -65,27 +62,13 @@ func ReadSecret(envName string) (string, error) {
 // Load reads the server configuration.
 func Load() (*Config, error) {
 	c := &Config{
-		Listen:       Env("ODRERIR_LISTEN", ":8443"),
-		TLSCertFile:  Env("ODRERIR_TLS_CERT_FILE", ""),
-		TLSKeyFile:   Env("ODRERIR_TLS_KEY_FILE", ""),
-		ACMEDomain:   Env("ODRERIR_ACME_DOMAIN", ""),
-		ACMEEmail:    Env("ODRERIR_ACME_EMAIL", ""),
-		ACMECacheDir: Env("ODRERIR_ACME_CACHE_DIR", "/var/lib/odrerir/acme"),
-		PQOnly:       Env("ODRERIR_TLS_PQ_ONLY", "true") == "true",
-		DBURL:        Env("ODRERIR_DB_URL", ""),
-		DBCAFile:     Env("ODRERIR_DB_CA_FILE", ""),
+		PublicURL: Env("ODRERIR_PUBLIC_URL", "https://localhost:8443"),
+		Listen:    Env("ODRERIR_LISTEN", ":8443"),
+		DBURL:     Env("ODRERIR_DB_URL", ""),
+		DBCAFile:  Env("ODRERIR_DB_CA_FILE", ""),
 	}
 	c.DBReadURL = Env("ODRERIR_DB_READ_URL", c.DBURL)
-
-	u, err := url.Parse(Env("ODRERIR_PUBLIC_URL", ""))
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, errors.New("ODRERIR_PUBLIC_URL must be an https:// URL")
-	}
-	c.PublicURL = u
-
-	if c.ACMEDomain == "" && (c.TLSCertFile == "" || c.TLSKeyFile == "") {
-		return nil, errors.New("set ODRERIR_TLS_CERT_FILE and ODRERIR_TLS_KEY_FILE, or ODRERIR_ACME_DOMAIN")
-	}
+	var err error
 	if c.DBURL == "" || c.DBCAFile == "" {
 		return nil, errors.New("ODRERIR_DB_URL and ODRERIR_DB_CA_FILE are required")
 	}
@@ -107,7 +90,7 @@ func Load() (*Config, error) {
 		return nil, errors.New("ODRERIR_S3_ENDPOINT is required")
 	}
 	c.S3 = *s3
-	if c.S3Backup, err = loadS3("ODRERIR_S3_BACKUP"); err != nil {
+	if c.BundledBackup, err = loadS3("ODRERIR_S3_BACKUP"); err != nil {
 		return nil, err
 	}
 	return c, nil

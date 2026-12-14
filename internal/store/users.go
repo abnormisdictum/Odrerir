@@ -29,6 +29,7 @@ type User struct {
 	HasMFA        bool       `json:"mfa"`
 	HasSSO        bool       `json:"sso"`
 	CreatedAt     time.Time  `json:"created_at"`
+	SetupDone     bool       `json:"setup_done"` // finished first-time setup
 	PasswordHash  string     `json:"-"`
 	TOTPSecretEnc []byte     `json:"-"`
 	TOTPPending   []byte     `json:"-"`
@@ -38,12 +39,12 @@ type User struct {
 
 const userCols = `id, org_id, coalesce(role, ''), is_sysadmin, email, name, theme, accent, disabled,
 	coalesce(password_hash, ''), totp_secret_enc, totp_pending_enc, totp_last_step,
-	sso_subject IS NOT NULL, locked_until, created_at`
+	sso_subject IS NOT NULL, locked_until, created_at, setup_done`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
 	err := row.Scan(&u.ID, &u.OrgID, &u.Role, &u.Sysadmin, &u.Email, &u.Name, &u.Theme, &u.Accent, &u.Disabled,
-		&u.PasswordHash, &u.TOTPSecretEnc, &u.TOTPPending, &u.TOTPLastStep, &u.HasSSO, &u.LockedUntil, &u.CreatedAt)
+		&u.PasswordHash, &u.TOTPSecretEnc, &u.TOTPPending, &u.TOTPLastStep, &u.HasSSO, &u.LockedUntil, &u.CreatedAt, &u.SetupDone)
 	if err != nil {
 		return nil, mapErr(err)
 	}

@@ -20,11 +20,11 @@ Chosen on 14 December 2026 over Garage and RustFS (MinIO's free edition is no lo
 
 ## 3. Backup copies and failover
 
-A second, completely separate store (`storage-backup`) can hold a copy of files. It is off until a system administrator starts it.
+A second, separate store can hold a copy of files: the bundled `storage-backup` service, or any S3-compatible server elsewhere. Backup copies are off until a system administrator chooses one under System → Server settings (or in the guided setup).
 
 **Who decides**
 
-- A **system administrator** sets up the backup store, and can require a backup copy for every organization (System → Security policy).
+- A **system administrator** chooses the backup store, and can require a backup copy for every organization (System → Server settings). Before a new backup store is saved, the server checks that it answers and accepts the keys.
 - An **organization administrator** can turn on a backup copy for their own organization (Security policy → "Keep a backup copy of our files") once a backup store exists.
 
 **What happens**
@@ -41,4 +41,4 @@ A second, completely separate store (`storage-backup`) can hold a copy of files.
 
 - Nothing uploads files yet; that comes with the upload pipeline. The building blocks (store, copy, failover) are in place and tested.
 - Spreading one store across several servers (SeaweedFS's own replication, for example `-master.defaultReplication=001`) needs extra volume servers that talk to the master over mutually authenticated TLS. That is a later step, for when one server is not enough.
-- The backup store in `compose.yaml` runs on the same machine, which is fine for trying it out. For real protection, run it on another machine or site and point `ODRERIR_S3_BACKUP_ENDPOINT` at it.
+- The bundled backup store runs on the same machine, which is fine for trying it out. For real protection, choose another S3 server on another machine or site under Server settings.

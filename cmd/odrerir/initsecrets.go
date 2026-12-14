@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/abnormisdictum/odrerir/internal/certs"
 )
@@ -55,7 +54,7 @@ type secretFile struct {
 //
 //	postgres/        server.crt server.key pg_hba.conf owner_password
 //	migrate/         owner_password app_password db.crt (pinned database certificate)
-//	app/             master.key db_password db.crt tls.crt tls.key
+//	app/             master.key db_password db.crt (and the stores' keys)
 //	                 s3.crt s3_access_key s3_secret_key (and s3-backup*)
 //	storage/         s3.crt s3.key s3.json security.toml (main object store)
 //	storage-backup/  the same, for the optional backup store
@@ -63,14 +62,13 @@ func initSecrets(args []string) error {
 	fs := flag.NewFlagSet("init-secrets", flag.ExitOnError)
 	dir := fs.String("dir", "/secrets", "folder to write secrets into")
 	dbHost := fs.String("db-host", "postgres", "database host name")
-	public := fs.String("public-hosts", "localhost,127.0.0.1", "comma-separated names for the self-signed web certificate")
 	fs.Parse(args)
 
 	groups := []struct {
 		marker string
 		make   func() ([]secretFile, error)
 	}{
-		{"initialized", func() ([]secretFile, error) { return coreSecrets(*dbHost, strings.Split(*public, ",")) }},
+		{"initialized", func() ([]secretFile, error) { return coreSecrets(*dbHost) }},
 		{"initialized-storage", func() ([]secretFile, error) { return storageSecrets("storage", "s3") }},
 		{"initialized-storage-backup", func() ([]secretFile, error) { return storageSecrets("storage-backup", "s3-backup") }},
 	}
@@ -94,15 +92,11 @@ func initSecrets(args []string) error {
 	return nil
 }
 
-// coreSecrets makes the database passwords and certificate, the web
-// certificate and the master key.
-func coreSecrets(dbHost string, publicHosts []string) ([]secretFile, error) {
+// coreSecrets makes the database passwords and certificate and the master
+// key. The web certificate is made by the server itself (see webtls).
+func coreSecrets(dbHost string) ([]secretFile, error) {
 	ownerPW, appPW, master := randomB64(32), randomB64(32), randomB64(32)
 	pgPair, err := certs.InternalPinned([]string{dbHost})
-	if err != nil {
-		return nil, err
-	}
-	webPair, err := certs.PublicSelfSigned(publicHosts)
 	if err != nil {
 		return nil, err
 	}
@@ -116,8 +110,6 @@ func coreSecrets(dbHost string, publicHosts []string) ([]secretFile, error) {
 		{"migrate/db.crt", pgPair.CertPEM, uidOdrerir, 0o644},
 		{"app/db_password", []byte(appPW), uidOdrerir, 0o600},
 		{"app/db.crt", pgPair.CertPEM, uidOdrerir, 0o644},
-		{"app/tls.crt", webPair.CertPEM, uidOdrerir, 0o644},
-		{"app/tls.key", webPair.KeyPEM, uidOdrerir, 0o600},
 		{"app/master.key", []byte(master), uidOdrerir, 0o600},
 	}, nil
 }

@@ -37,8 +37,8 @@ func (s *Store) ConsumeSetupToken(ctx context.Context, t string) (string, error)
 
 // SystemSettings are platform-wide policies.
 type SystemSettings struct {
-	RequireMFA   bool `json:"require_mfa"`
-	ReplicateAll bool `json:"replicate_all"` // every organization keeps a backup copy
+	RequireMFA   bool `json:"require_mfa" yaml:"require_mfa"`
+	ReplicateAll bool `json:"replicate_all" yaml:"replicate_all"` // every organization keeps a backup copy
 }
 
 // GetSystemSettings reads the platform policies.

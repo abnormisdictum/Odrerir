@@ -10,10 +10,11 @@ x-hardening: &hardening
 services:
   # Creates passwords, the master key and certificates on first run only.
   secrets:
+    # The ready-made image is downloaded; if it cannot be, it is built here.
+    image: ghcr.io/abnormisdictum/odrerir:edge
     build: .
-    image: odrerir:latest
     user: "0:0" # needed once, to give each file to the container that uses it
-    command: ["init-secrets", "-dir", "/secrets", "-db-host", "postgres", "-public-hosts", "${ODRERIR_HOSTNAMES:-localhost,127.0.0.1}"]
+    command: ["init-secrets", "-dir", "/secrets", "-db-host", "postgres"]
     volumes:
       - secrets:/secrets
     network_mode: none
@@ -109,13 +110,12 @@ services:
       retries: 12
     restart: unless-stopped
 
-  # Optional second, separate store that keeps a copy of the files of the
-  # organizations that turn on replication. Start it with
-  # `docker compose --profile backup up -d` (see README). In production this
-  # belongs on another machine or site.
+  # A second, separate store that can keep a copy of files. It is used only
+  # when a system administrator chooses it in the web interface (System >
+  # Server settings). For real protection, use a store on another machine
+  # or site instead, which can also be set there.
   storage-backup:
     <<: *storage
-    profiles: [backup]
     volumes:
       - storage-backup:/data
       - type: volume
@@ -127,8 +127,8 @@ services:
   # Applies database migrations as the owner, then exits. The web server
   # never sees the owner password.
   migrate:
-    image: odrerir:latest
-    pull_policy: never # built by the "secrets" service above
+    image: ghcr.io/abnormisdictum/odrerir:edge
+    pull_policy: never # fetched or built by the "secrets" service above
     depends_on:
       postgres: { condition: service_healthy }
     command: ["migrate"]
@@ -148,17 +148,17 @@ services:
     restart: "no"
 
   app:
-    image: odrerir:latest
-    pull_policy: never # built by the "secrets" service above
+    image: ghcr.io/abnormisdictum/odrerir:edge
+    pull_policy: never # fetched or built by the "secrets" service above
     depends_on:
       migrate: { condition: service_completed_successfully }
       storage: { condition: service_healthy }
+      storage-backup: { condition: service_healthy }
     command: ["serve"]
     environment:
+      # Only the address to start with: everything else is set in the web
+      # interface and kept in the database.
       ODRERIR_PUBLIC_URL: ${ODRERIR_PUBLIC_URL:-https://localhost:8443}
-      ODRERIR_TLS_PQ_ONLY: ${ODRERIR_TLS_PQ_ONLY:-true}
-      ODRERIR_TLS_CERT_FILE: ${ODRERIR_TLS_CERT_FILE:-/run/odrerir/tls.crt}
-      ODRERIR_TLS_KEY_FILE: ${ODRERIR_TLS_KEY_FILE:-/run/odrerir/tls.key}
       ODRERIR_DB_URL: postgres://odrerir_app@postgres:5432/odrerir
       # To add a read replica later, point this at it:
       ODRERIR_DB_READ_URL: ${ODRERIR_DB_READ_URL:-}
@@ -169,8 +169,8 @@ services:
       ODRERIR_S3_CA_FILE: /run/odrerir/s3.crt
       ODRERIR_S3_ACCESS_KEY_FILE: /run/odrerir/s3_access_key
       ODRERIR_S3_SECRET_KEY_FILE: /run/odrerir/s3_secret_key
-      # The backup store, when used (empty = no backup store):
-      ODRERIR_S3_BACKUP_ENDPOINT: ${ODRERIR_S3_BACKUP_ENDPOINT:-}
+      # The bundled backup store (used only if chosen in the web interface):
+      ODRERIR_S3_BACKUP_ENDPOINT: https://storage-backup:8333
       ODRERIR_S3_BACKUP_CA_FILE: /run/odrerir/s3-backup.crt
       ODRERIR_S3_BACKUP_ACCESS_KEY_FILE: /run/odrerir/s3-backup_access_key
       ODRERIR_S3_BACKUP_SECRET_KEY_FILE: /run/odrerir/s3-backup_secret_key
@@ -182,9 +182,6 @@ services:
         target: /run/odrerir
         read_only: true
         volume: { subpath: app }
-      # For Let's Encrypt (ODRERIR_ACME_DOMAIN), also add:
-      # - acme:/var/lib/odrerir/acme
-      # and an "acme:" entry under volumes at the end of this file.
     networks: [db, storage, web]
     <<: *hardening
     healthcheck:

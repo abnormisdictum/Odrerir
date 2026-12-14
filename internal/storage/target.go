@@ -7,6 +7,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +37,7 @@ type TargetConfig struct {
 	AccessKey string
 	SecretKey string
 	TrustFile string // pinned certificate or CA (see tlsconf.Client)
+	TrustPEM  []byte // the same as text, used when TrustFile is empty
 }
 
 // Target is one S3 endpoint.
@@ -51,7 +53,12 @@ func NewTarget(cfg TargetConfig) (*Target, error) {
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return nil, fmt.Errorf("storage: endpoint must be https://host:port, got %q", cfg.Endpoint)
 	}
-	tc, err := tlsconf.Client(cfg.TrustFile, u.Hostname())
+	var tc *tls.Config
+	if cfg.TrustFile != "" {
+		tc, err = tlsconf.Client(cfg.TrustFile, u.Hostname())
+	} else {
+		tc, err = tlsconf.ClientPEM(cfg.TrustPEM, u.Hostname())
+	}
 	if err != nil {
 		return nil, err
 	}

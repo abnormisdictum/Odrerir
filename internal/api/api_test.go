@@ -1,20 +1,26 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/abnormisdictum/odrerir/internal/settings"
+	"github.com/abnormisdictum/odrerir/internal/storage"
 )
 
 // testHandler builds the full handler without a database; only routes
 // that do not reach the database are exercised here.
 func testHandler(t *testing.T) http.Handler {
-	u, _ := url.Parse("https://odrerir.test")
 	static := fstest.MapFS{"index.html": {Data: []byte("<!DOCTYPE html>")}, "css/app.css": {Data: []byte("body{}")}}
-	return New(nil, nil, nil, u, "").Handler(static)
+	a := New(Options{Files: &storage.Storage{}})
+	if err := a.Apply(context.Background(), settings.Defaults("https://odrerir.test")); err != nil {
+		t.Fatal(err)
+	}
+	return a.Handler(static)
 }
 
 func do(h http.Handler, method, path, origin, body string) *httptest.ResponseRecorder {
@@ -85,5 +91,25 @@ func TestDecodeRejectsUnknownFields(t *testing.T) {
 	var in struct{ Email string }
 	if decode(w, r, &in) {
 		t.Fatal("unknown field accepted")
+	}
+}
+
+func TestAllowedOrigins(t *testing.T) {
+	a := New(Options{Files: &storage.Storage{}})
+	a.Apply(context.Background(), settings.Defaults("https://music.example.org"))
+	for origin, want := range map[string]bool{
+		"https://music.example.org":      true,
+		"https://localhost:8443":         true,
+		"https://127.0.0.1:8443":         true,
+		"https://[::1]:8443":             true,
+		"http://localhost:8443":          false,
+		"https://music.example.org.evil": false,
+		"https://evil.test":              false,
+		"":                               false,
+		"null":                           false,
+	} {
+		if a.allowedOrigin(origin) != want {
+			t.Errorf("allowedOrigin(%q) = %v", origin, !want)
+		}
 	}
 }

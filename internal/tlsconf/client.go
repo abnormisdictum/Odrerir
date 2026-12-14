@@ -21,9 +21,18 @@ func Client(trustFile, serverName string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ClientPEM(data, serverName)
+}
+
+// ClientPEM is Client with the certificate given as PEM text. Empty text
+// means: trust the usual public certificate authorities.
+func ClientPEM(data []byte, serverName string) (*tls.Config, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: Groups(true), ServerName: serverName}, nil
+	}
 	block, _ := pem.Decode(data)
 	if block == nil || block.Type != "CERTIFICATE" {
-		return nil, errors.New("tlsconf: no certificate in " + trustFile)
+		return nil, errors.New("tlsconf: no PEM certificate")
 	}
 	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {

@@ -39,10 +39,10 @@ export async function login(parts, params) {
   }, { block: true });
 
   const needed = await get("/auth/bootstrap").catch(() => ({}));
+  if (needed.needed) return go("#/bootstrap");
   centered(
     h("h1", {}, "Sign in"),
     params.get("error") === "sso" && h("p", { class: "error", role: "alert" }, "Single sign-on did not work. Try again, or ask your administrator."),
-    needed.needed && h("p", { class: "small muted" }, "First start: open the setup link printed in the server log to create the system administrator."),
     pwForm,
     h("p", { class: "divider" }, "or"),
     ssoForm);
@@ -113,19 +113,21 @@ export function setup(parts) {
     }, { block: true }));
 }
 
-export function bootstrap(parts) {
-  const token = parts[1] || "";
-  history.replaceState(null, "", "#/bootstrap");
+// bootstrap creates the first system administrator of a new server.
+export async function bootstrap() {
+  const needed = await get("/auth/bootstrap").catch(() => ({}));
+  if (!needed.needed) return go("#/login");
   centered(
-    h("h1", {}, "Create the system administrator"),
-    h("p", { class: "muted" }, "This account manages the whole platform. You will set up two-factor authentication at first sign-in."),
+    h("h1", {}, "Welcome to Odrerir"),
+    h("p", {}, "This is a new server. Create the system administrator account, which manages the whole platform. A guided setup follows."),
+    h("p", { class: "small muted" }, "Until this account exists, anyone who opens this page can create it, so do it now."),
     form([
       field("Your name", { name: "name", required: true, autocomplete: "name" }),
       field("Email", { name: "email", type: "email", required: true, autocomplete: "username" }),
       field("Password (12+ characters)", { name: "password", type: "password", required: true, minlength: 12, maxlength: 256, autocomplete: "new-password" }),
     ], "Create account", async (data) => {
-      await post("/auth/bootstrap", { token, ...data });
-      toast("Account created. Sign in to continue.");
-      go("#/login");
+      await post("/auth/bootstrap", data);
+      await post("/auth/login", { email: data.email, password: data.password });
+      await afterSignIn();
     }, { block: true }));
 }

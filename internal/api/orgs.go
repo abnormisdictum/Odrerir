@@ -11,7 +11,7 @@ import (
 // setupURL is the link a new user opens to choose a password. The token
 // is in the fragment (#), which browsers never send to the server or in
 // Referer headers, so it stays out of logs.
-func (a *API) setupURL(tok string) string { return a.publicURL.String() + "/#/setup/" + tok }
+func (a *API) setupURL(tok string) string { return a.publicURL() + "/#/setup/" + tok }
 
 func (a *API) getOrg(w http.ResponseWriter, r *http.Request, c *store.Context) {
 	org, err := a.store.OrgByID(r.Context(), r.PathValue("org"))
@@ -35,14 +35,18 @@ func (a *API) getOrg(w http.ResponseWriter, r *http.Request, c *store.Context) {
 	})
 }
 
+// orgPolicy is a change to an organization's name and policies; nil
+// fields stay as they are.
+type orgPolicy struct {
+	Name       *string `json:"name" yaml:"name"`
+	RequireMFA *bool   `json:"require_mfa" yaml:"require_mfa"`
+	RequireSSO *bool   `json:"require_sso" yaml:"require_sso"`
+	Replicate  *bool   `json:"replicate" yaml:"replicate"`
+}
+
 // patchOrg changes the name and the force-2FA / force-SSO policies.
 func (a *API) patchOrg(w http.ResponseWriter, r *http.Request, c *store.Context) {
-	var in struct {
-		Name       *string
-		RequireMFA *bool `json:"require_mfa"`
-		RequireSSO *bool `json:"require_sso"`
-		Replicate  *bool `json:"replicate"`
-	}
+	var in orgPolicy
 	if !decode(w, r, &in) {
 		return
 	}
@@ -51,11 +55,19 @@ func (a *API) patchOrg(w http.ResponseWriter, r *http.Request, c *store.Context)
 		fail(w, http.StatusNotFound, "Not found.")
 		return
 	}
+	if err := a.saveOrgPolicy(r, c, org, in); err != nil {
+		failErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, org)
+}
+
+// saveOrgPolicy checks and saves an organization policy change.
+func (a *API) saveOrgPolicy(r *http.Request, c *store.Context, org *store.Org, in orgPolicy) error {
 	if in.Name != nil {
 		var ok bool
 		if org.Name, ok = cleanName(*in.Name, true); !ok {
-			fail(w, http.StatusBadRequest, "Enter a name of up to 200 characters.")
-			return
+			return userError("Enter a name of up to 200 characters.")
 		}
 	}
 	if in.RequireMFA != nil {
@@ -69,30 +81,26 @@ func (a *API) patchOrg(w http.ResponseWriter, r *http.Request, c *store.Context)
 		org.Replicate = *in.Replicate
 	}
 	if org.Replicate && !wasReplicated && !a.storage.HasBackup() {
-		fail(w, http.StatusBadRequest, "No backup store is set up yet. Ask a system administrator.")
-		return
+		return userError("No backup store is set up yet. Ask a system administrator.")
 	}
 	if org.RequireSSO {
 		p, err := a.store.SSOProviderFor(r.Context(), org.ID)
 		if err != nil || !p.Enabled {
-			fail(w, http.StatusBadRequest, "Set up and enable single sign-on before requiring it.")
-			return
+			return userError("Set up and enable single sign-on before requiring it.")
 		}
 		if !auth.IsSysadmin(c) && !c.Session.ViaSSO {
 			// Prove SSO works for you before locking passwords out.
-			fail(w, http.StatusBadRequest, "Sign in once with single sign-on before requiring it, so you know it works.")
-			return
+			return userError("Sign in once with single sign-on before requiring it, so you know it works.")
 		}
 	}
 	if err := a.store.UpdateOrg(r.Context(), org); err != nil {
-		internal(w, r, err)
-		return
+		return err
 	}
 	if org.Replicate && !wasReplicated {
 		a.queueFullSync(r, org.ID)
 	}
 	a.audit(r, &org.ID, &c.User.ID, "org.updated", org.Slug)
-	writeJSON(w, http.StatusOK, org)
+	return nil
 }
 
 func (a *API) listUsers(w http.ResponseWriter, r *http.Request, c *store.Context) {

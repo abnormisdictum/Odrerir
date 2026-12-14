@@ -13,13 +13,12 @@ import (
 
 // Run processes the sync queue every interval until ctx ends.
 func Run(ctx context.Context, st *store.Store, s *storage.Storage, interval time.Duration) {
-	if !s.HasBackup() {
-		return
-	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		RunOnce(ctx, st, s)
+		if s.HasBackup() {
+			RunOnce(ctx, st, s)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -75,8 +74,8 @@ func EnsureBuckets(ctx context.Context, st *store.Store, s *storage.Storage) {
 		if err := s.Main.EnsureBucket(ctx, storage.Bucket(o.ID)); err != nil {
 			slog.Warn("storage: main bucket", "org", o.Slug, "err", err)
 		}
-		if rep[o.ID] && s.HasBackup() {
-			if err := s.Backup.EnsureBucket(ctx, storage.Bucket(o.ID)); err != nil {
+		if bk := s.Backup(); rep[o.ID] && bk != nil {
+			if err := bk.EnsureBucket(ctx, storage.Bucket(o.ID)); err != nil {
 				slog.Warn("storage: backup bucket", "org", o.Slug, "err", err)
 			}
 		}

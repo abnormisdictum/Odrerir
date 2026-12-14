@@ -7,6 +7,7 @@ import * as authViews from "./views/auth.js";
 import * as account from "./views/account.js";
 import * as org from "./views/org.js";
 import * as system from "./views/system.js";
+import * as firstrun from "./views/firstrun.js";
 
 export const state = { me: null };
 
@@ -50,6 +51,14 @@ async function route() {
   if (me.stage === "mfa") return authViews.mfa();
   if (me.stage === "enroll") return authViews.enroll();
 
+  // Guided setup comes first: the person's own, then the platform's or the
+  // organization's.
+  const pending = ["user", "system", "org"].find((w) => me.setup?.[w]);
+  if (pending) {
+    if (parts[0] !== "first-run" || parts[1] !== pending) return go(`#/first-run/${pending}`);
+    return firstrun.page(parts);
+  }
+
   const r = routes[parts[0]];
   if (!r || !r[1](me, parts)) return go("#/");
   mount(shell(me, parts, await r[0](parts, me)));
@@ -77,14 +86,16 @@ function shell(me, parts, content) {
         link(`#/orgs/${me.user.org_id}/users`, "People"),
         link(`#/orgs/${me.user.org_id}/settings`, "Security policy"),
         link(`#/orgs/${me.user.org_id}/sso`, "Single sign-on"),
+        link(`#/orgs/${me.user.org_id}/backup`, "Backup and restore"),
         link(`#/orgs/${me.user.org_id}/audit`, "Activity log"),
       ],
       isSys(me) && [
         h("p", { class: "label section" }, "System"),
         link("#/system/orgs", "Organizations"),
         link("#/system/admins", "System admins"),
-        link("#/system/settings", "Security policy"),
+        link("#/system/server", "Server settings"),
         link("#/system/storage", "Storage"),
+        link("#/system/backup", "Backup and restore"),
         link("#/system/audit", "Activity log"),
       ],
       h("div", { class: "spacer" }),

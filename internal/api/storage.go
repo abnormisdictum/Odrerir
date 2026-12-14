@@ -35,7 +35,7 @@ func (a *API) storageStatus(w http.ResponseWriter, r *http.Request, c *store.Con
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"main":           targetStatus(ctx, a.storage.Main),
-		"backup":         targetStatus(ctx, a.storage.Backup),
+		"backup":         targetStatus(ctx, a.storage.Backup()),
 		"pending_copies": pending,
 	})
 }
@@ -46,7 +46,7 @@ func (a *API) storageTest(w http.ResponseWriter, r *http.Request, c *store.Conte
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	result := map[string]string{}
-	for name, t := range map[string]*storage.Target{"main": a.storage.Main, "backup": a.storage.Backup} {
+	for name, t := range map[string]*storage.Target{"main": a.storage.Main, "backup": a.storage.Backup()} {
 		if t == nil {
 			continue
 		}

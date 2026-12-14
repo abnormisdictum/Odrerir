@@ -13,17 +13,16 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/crypto/acme/autocert"
-
 	"github.com/abnormisdictum/odrerir/internal/api"
 	"github.com/abnormisdictum/odrerir/internal/config"
 	"github.com/abnormisdictum/odrerir/internal/db"
 	"github.com/abnormisdictum/odrerir/internal/replication"
 	"github.com/abnormisdictum/odrerir/internal/secretbox"
+	"github.com/abnormisdictum/odrerir/internal/settings"
 	"github.com/abnormisdictum/odrerir/internal/storage"
 	"github.com/abnormisdictum/odrerir/internal/store"
 	"github.com/abnormisdictum/odrerir/internal/tlsconf"
-	"github.com/abnormisdictum/odrerir/internal/token"
+	"github.com/abnormisdictum/odrerir/internal/webtls"
 	"github.com/abnormisdictum/odrerir/web"
 )
 
@@ -47,45 +46,46 @@ func serve() error {
 		return err
 	}
 
-	bootstrap := ""
-	if n, err := st.CountSysadmins(ctx); err != nil {
+	server, ok, err := st.ServerSettings(ctx, box)
+	if err != nil {
 		return err
-	} else if n == 0 {
-		bootstrap = token.New()
-		fmt.Printf("\n  No system administrator yet. Open this link to create one (works once):\n\n  %s/#/bootstrap/%s\n\n", cfg.PublicURL, bootstrap)
+	}
+	if !ok {
+		server = settings.Defaults(cfg.PublicURL)
+	}
+
+	n, err := st.CountSysadmins(ctx)
+	if err != nil {
+		return err
+	}
+	bootstrap := n == 0
+	if bootstrap {
+		printWelcome(server.PublicURL)
 	}
 
 	files, err := openStorage(cfg)
 	if err != nil {
 		return err
 	}
+	webTLS := webtls.New(certCache{st, box})
+	a := api.New(api.Options{Store: st, Box: box, Files: files, TLS: webTLS, Bundled: bundledBackup(cfg), Bootstrap: bootstrap})
+	if err := a.Apply(ctx, server); err != nil {
+		// Never lock people out: fall back to the self-made certificate
+		// and no backup store, so the settings can be repaired.
+		slog.Error("saved server settings could not be applied; using defaults", "err", err)
+		if err := a.Apply(ctx, settings.Defaults(server.PublicURL)); err != nil {
+			return err
+		}
+	}
 	replication.EnsureBuckets(ctx, st, files)
 	go replication.Run(ctx, st, files, 30*time.Second)
 
 	go cleanup(ctx, st)
 
-	tc := tlsconf.Server(cfg.PQOnly)
-	if cfg.ACMEDomain != "" {
-		m := &autocert.Manager{
-			Prompt:     autocert.AcceptTOS,
-			HostPolicy: autocert.HostWhitelist(cfg.ACMEDomain),
-			Cache:      autocert.DirCache(cfg.ACMECacheDir),
-			Email:      cfg.ACMEEmail,
-		}
-		tc.GetCertificate = m.GetCertificate
-		tc.NextProtos = append(tc.NextProtos, "acme-tls/1")
-	} else {
-		cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
-		if err != nil {
-			return err
-		}
-		tc.Certificates = []tls.Certificate{cert}
-	}
-
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           api.New(st, box, files, cfg.PublicURL, bootstrap).Handler(web.Static()),
-		TLSConfig:         tc,
+		Handler:           a.Handler(web.Static()),
+		TLSConfig:         webTLS.ServerConfig(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -99,7 +99,7 @@ func serve() error {
 		defer cancel()
 		srv.Shutdown(shut)
 	}()
-	slog.Info("listening", "addr", cfg.Listen, "url", cfg.PublicURL.String(), "pq_only", cfg.PQOnly)
+	slog.Info("listening", "addr", cfg.Listen, "url", server.PublicURL, "pq_only", server.PQOnly)
 	if err := srv.ListenAndServeTLS("", ""); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -151,25 +151,62 @@ func healthcheck() error {
 	return nil
 }
 
-// openStorage connects to the main object store and, if configured, the
-// backup store.
+// openStorage connects to the main object store. The backup store is
+// chosen in the web interface (see api.Apply).
 func openStorage(cfg *config.Config) (*storage.Storage, error) {
-	main, err := newTarget(cfg.S3)
+	main, err := storage.NewTarget(targetConfig(cfg.S3))
 	if err != nil {
 		return nil, err
 	}
-	s := &storage.Storage{Main: main}
-	if cfg.S3Backup != nil {
-		if s.Backup, err = newTarget(*cfg.S3Backup); err != nil {
-			return nil, err
-		}
-	}
-	return s, nil
+	return &storage.Storage{Main: main}, nil
 }
 
-func newTarget(t config.S3Target) (*storage.Target, error) {
-	return storage.NewTarget(storage.TargetConfig{
+// bundledBackup describes the backup store that ships with Odrerir, if any.
+func bundledBackup(cfg *config.Config) *storage.TargetConfig {
+	if cfg.BundledBackup == nil {
+		return nil
+	}
+	t := targetConfig(*cfg.BundledBackup)
+	return &t
+}
+
+func targetConfig(t config.S3Target) storage.TargetConfig {
+	return storage.TargetConfig{
 		Endpoint: t.Endpoint, Region: t.Region,
 		AccessKey: t.AccessKey, SecretKey: t.SecretKey, TrustFile: t.CAFile,
-	})
+	}
+}
+
+// printWelcome says where to finish setting up a new server.
+func printWelcome(publicURL string) {
+	fmt.Printf(`
+  ==============================================================
+    Welcome to Odrerir. Open %s now to create the first
+    system administrator. Until then, whoever opens the page
+    first can do it, so finish this step right away.
+  ==============================================================
+
+`, publicURL)
+}
+
+// certCache keeps the web certificates in the database, sealed.
+type certCache struct {
+	st  *store.Store
+	box *secretbox.Box
+}
+
+func (c certCache) Get(ctx context.Context, name string) ([]byte, error) {
+	b, err := c.st.CertCacheGet(ctx, c.box, name)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, webtls.ErrMiss
+	}
+	return b, err
+}
+
+func (c certCache) Put(ctx context.Context, name string, data []byte) error {
+	return c.st.CertCachePut(ctx, c.box, name, data)
+}
+
+func (c certCache) Delete(ctx context.Context, name string) error {
+	return c.st.CertCacheDelete(ctx, name)
 }

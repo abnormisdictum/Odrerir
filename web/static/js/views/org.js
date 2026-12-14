@@ -2,6 +2,7 @@
 import { h, form, field, toast, copyBox, date } from "../dom.js";
 import { get, post, patch, put } from "../api.js";
 import { state } from "../app.js";
+import { backupCards } from "./server.js";
 
 const roleLabel = { org_admin: "Admin", user: "Member" };
 
@@ -11,19 +12,19 @@ export async function page(parts) {
   const info = await get(`/orgs/${orgID}`);
   const org = info.org;
   const base = `/orgs/${orgID}`;
-  const tabs = { users, settings, sso, audit };
+  const tabs = { users, settings, sso, backup, audit };
   const render = tabs[tab] || users;
   const here = `#/orgs/${orgID}/${tab}`;
   const tabLink = (id, label) => h("a", { class: "btn secondary small", href: `#/orgs/${orgID}/${id}`, "aria-current": here === `#/orgs/${orgID}/${id}` ? "page" : null }, label);
   return [
     h("p", { class: "label" }, org.name, org.disabled ? " (disabled)" : ""),
     state.me.user.sysadmin && h("nav", { class: "row tabs", "aria-label": "Organization" },
-      tabLink("users", "People"), tabLink("settings", "Security policy"), tabLink("sso", "Single sign-on"), tabLink("audit", "Activity log")),
+      tabLink("users", "People"), tabLink("settings", "Security policy"), tabLink("sso", "Single sign-on"), tabLink("backup", "Backup and restore"), tabLink("audit", "Activity log")),
     await render(base, org, info),
   ];
 }
 
-async function users(base, org) {
+export async function users(base, org) {
   const { users: list } = await get(base + "/users");
   const result = h("div", {});
   const showLink = (title, url) => result.replaceChildren(h("div", { class: "card stack" },
@@ -125,7 +126,7 @@ async function settings(base, org, info) {
       })));
 }
 
-async function sso(base) {
+export async function sso(base) {
   const cur = await get(base + "/sso");
   const p = cur.provider || {};
   return h("div", {},
@@ -143,6 +144,10 @@ async function sso(base) {
         await put(base + "/sso", { issuer: data.issuer, client_id: data.client_id, client_secret: data.client_secret, enabled: data.enabled === "on" });
         toast("Single sign-on saved.");
       })));
+}
+
+async function backup(base) {
+  return h("div", {}, h("h1", {}, "Backup and restore"), backupCards(base));
 }
 
 export function auditTable(events) {
