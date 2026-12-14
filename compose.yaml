@@ -72,6 +72,7 @@ services:
   # never sees the owner password.
   migrate:
     image: odrerir:latest
+    pull_policy: never # built by the "secrets" service above
     depends_on:
       postgres: { condition: service_healthy }
     command: ["migrate"]
@@ -92,6 +93,7 @@ services:
 
   app:
     image: odrerir:latest
+    pull_policy: never # built by the "secrets" service above
     depends_on:
       migrate: { condition: service_completed_successfully }
     command: ["serve"]
