@@ -7,6 +7,7 @@ import (
 
 	"github.com/abnormisdictum/odrerir/internal/auth"
 	"github.com/abnormisdictum/odrerir/internal/password"
+	"github.com/abnormisdictum/odrerir/internal/settings"
 	"github.com/abnormisdictum/odrerir/internal/store"
 )
 
@@ -152,14 +153,17 @@ func (a *API) bootstrapStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"needed": a.bootstrap.Load()})
 }
 
-// createFirstSysadmin creates the first system administrator of a new
-// server.
+// createFirstSysadmin sets a new server's base URL and creates its first
+// system administrator.
 func (a *API) createFirstSysadmin(w http.ResponseWriter, r *http.Request) {
 	if !a.authLimit.Allow(clientIP(r)) {
 		fail(w, http.StatusTooManyRequests, "Too many attempts. Please wait a minute.")
 		return
 	}
-	var in struct{ Email, Name, Password string }
+	var in struct {
+		BaseURL               string `json:"base_url"`
+		Email, Name, Password string
+	}
 	if !decode(w, r, &in) {
 		return
 	}
@@ -168,6 +172,11 @@ func (a *API) createFirstSysadmin(w http.ResponseWriter, r *http.Request) {
 	// first administrator, so two people racing cannot both get one.
 	if !a.bootstrap.Load() {
 		fail(w, http.StatusConflict, "A system administrator already exists.")
+		return
+	}
+	server := settings.Defaults(in.BaseURL)
+	if err := server.Validate(); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	email := normEmail(in.Email)
@@ -191,6 +200,16 @@ func (a *API) createFirstSysadmin(w http.ResponseWriter, r *http.Request) {
 	}
 	a.endBootstrap()
 	a.audit(r, nil, &u.ID, "bootstrap.sysadmin", u.Email)
+	// Only the person who created the administrator sets the base URL.
+	if err := a.store.SetServerSettings(r.Context(), a.box, server); err != nil {
+		internal(w, r, err)
+		return
+	}
+	if err := a.Apply(r.Context(), server); err != nil {
+		internal(w, r, err)
+		return
+	}
+	a.audit(r, nil, &u.ID, "server.settings", server.PublicURL)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

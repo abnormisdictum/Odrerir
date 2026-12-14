@@ -22,26 +22,29 @@ The platform foundation is in place: a multi-tenant server with a web interface,
 
 How the platform is built, and why, is in [docs/design/platform.md](docs/design/platform.md), and file storage in [docs/design/storage.md](docs/design/storage.md).
 
-## Try it on your computer
+## Install on a server
 
-You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and nothing else. No command line is needed.
+Odrerir runs as a set of Docker Compose services on a Linux server; no desktop is needed on the server. Everything after the first start is done in a web browser, from any computer.
 
-1. Download this repository: on GitHub, press **Code**, then **Download ZIP**, and unzip it.
-2. Start Docker Desktop.
-3. In the unzipped folder, double-click:
-   - **Start Odrerir.command** on a Mac (the first time, right-click it and choose **Open**, because it is not from the App Store),
-   - **Start Odrerir.bat** on Windows,
-   - **start-odrerir.sh** on Linux.
+1. On the server, install [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/).
+2. Get Odrerir and start it:
 
-   The first start downloads Odrerir and takes a few minutes. It creates all passwords, keys and certificates by itself. When it is ready, your browser opens <https://localhost:8443>.
-4. Create the system administrator account on the welcome page. **Do this right away:** until it exists, whoever opens the page first can create it.
-5. A guided setup follows: your two-factor authentication, your name and colours, the server's web address and certificate, connection security, backup copies of files, and your first organization. At the end it offers a settings backup to download.
+   ```
+   git clone https://github.com/abnormisdictum/odrerir.git
+   cd odrerir
+   docker compose up -d
+   ```
 
-Your browser will warn that the certificate is not trusted. That is expected at first: the server made its own certificate. Choose to continue. In the guided setup (or later under **System → Server settings**) you can switch to a free Let's Encrypt certificate or upload your own.
+   The first start downloads Odrerir and takes a few minutes. It creates all passwords, keys and certificates by itself; there is nothing to fill in. Docker restarts Odrerir by itself after a reboot.
+3. From your own computer, open `https://<the server's IP address or name>:8443` in a browser.
+4. The welcome page asks for the **base URL** (the address people will use, such as `https://music.example.org`), then creates the system administrator account. **Do this right away:** until the account exists, whoever opens the page first can create it.
+5. A guided setup follows: your two-factor authentication, your name and colours, the certificate, connection security, backup copies of files, and your first organization. At the end it offers a settings backup to download.
+
+The browser will warn that the certificate is not trusted. That is expected at first: the server made its own certificate. Choose to continue. In the guided setup (or later under **System → Server settings**) you can switch to a free Let's Encrypt certificate or upload your own.
 
 Use a current browser: Chrome or Edge 131+, Firefox 132+, or Safari 26+. Older browsers cannot connect, because the server only accepts post-quantum key exchange. You can allow older browsers under **Server settings**, without post-quantum protection for them.
 
-To stop Odrerir, stop it in Docker Desktop (Containers → odrerir → Stop). Your data stays. Deleting the odrerir volumes in Docker Desktop deletes the data for good.
+Updating later: `docker compose pull && docker compose up -d` in the same folder. Your data stays in Docker volumes.
 
 ### What you can do
 
@@ -55,15 +58,15 @@ Everything is set up in the web interface:
 
 **Backup and restore** (for the whole platform under System, or for one organization) downloads the settings as a YAML file and restores them from one. Accounts and music files are not in it. Private keys, storage keys and single sign-on secrets are only included if you give a passphrase, and then encrypted with it (Argon2id and AES-256-GCM). Restoring applies the same checks as the settings pages.
 
-## Running it on a server
+## Running it on the internet
 
-Do the same as above on the server. Then, in **System → Server settings**:
+In **System → Server settings**:
 
-- Set the **web address** people will use, such as `https://music.example.org`.
+- The **base URL** is the address people use, such as `https://music.example.org`.
 - For a **Let's Encrypt** certificate, the name must point at the server and port 443 on the internet must reach the server's port 8443 (a port forward on the router or firewall).
 - For **backup copies**, choose another S3 storage server on another machine or site, for real protection.
 
-On the server's own computer, <https://localhost:8443> always works with the self-made certificate, even if the address or certificate is set wrong, so settings can always be repaired.
+Requests are always accepted at the address the browser used, and any name other than the base URL gets the server's own certificate. So if the base URL or certificate is set wrong, open `https://<server IP>:8443` and fix it there.
 
 Back up the Docker volumes `secrets`, `pgdata` and `storage` together: `secrets` holds the master key that protects two-factor secrets, private keys and SSO client secrets.
 

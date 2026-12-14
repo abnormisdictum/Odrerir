@@ -59,9 +59,9 @@ export function addressCard(cur, onSaved, submit = "Save") {
       h("label", { class: "field" }, h("span", {}, cur.has_tls_key ? "Private key (leave empty to keep the saved one)" : "Private key"), keyFile)),
   ];
   return h("section", { class: "card stack" },
-    h("h2", {}, "Web address and certificate"),
+    h("h2", {}, "Base URL and certificate"),
     form([
-      field("Web address", { name: "public_url", type: "url", required: true, value: s.public_url, placeholder: "https://music.example.org" }),
+      field("Base URL", { name: "public_url", type: "url", required: true, value: s.public_url, placeholder: "https://music.example.org" }),
       h("p", { class: "small muted" }, "The address people type to reach Odrerir. Links in invitations use it."),
       choices(modes),
     ], submit, async (data) => {
@@ -133,7 +133,7 @@ export async function page() {
   const [cur, policy] = await Promise.all([loadServer(), get("/system/settings")]);
   return h("div", {},
     h("h1", {}, "Server settings"),
-    h("p", { class: "muted" }, "Changes apply at once, without a restart. On the server's own computer, https://localhost:8443 always works, even if the address or certificate below is wrong."),
+    h("p", { class: "muted" }, "Changes apply at once, without a restart. If the base URL or certificate below is ever wrong, open https://<server IP>:8443 to fix it."),
     addressCard(cur), securityCard(cur, policy), backupStoreCard(cur, policy));
 }
 

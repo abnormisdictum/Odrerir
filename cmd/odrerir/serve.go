@@ -181,9 +181,10 @@ func targetConfig(t config.S3Target) storage.TargetConfig {
 func printWelcome(publicURL string) {
 	fmt.Printf(`
   ==============================================================
-    Welcome to Odrerir. Open %s now to create the first
-    system administrator. Until then, whoever opens the page
-    first can do it, so finish this step right away.
+    Welcome to Odrerir. Open https://<this server's address>:8443
+    (or %s) in a browser now: set the base URL and create the
+    first system administrator. Until then, whoever opens the
+    page first can do it, so finish this step right away.
   ==============================================================
 
 `, publicURL)

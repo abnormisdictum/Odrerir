@@ -97,19 +97,23 @@ func TestDecodeRejectsUnknownFields(t *testing.T) {
 func TestAllowedOrigins(t *testing.T) {
 	a := New(Options{Files: &storage.Storage{}})
 	a.Apply(context.Background(), settings.Defaults("https://music.example.org"))
-	for origin, want := range map[string]bool{
-		"https://music.example.org":      true,
-		"https://localhost:8443":         true,
-		"https://127.0.0.1:8443":         true,
-		"https://[::1]:8443":             true,
-		"http://localhost:8443":          false,
-		"https://music.example.org.evil": false,
-		"https://evil.test":              false,
-		"":                               false,
-		"null":                           false,
-	} {
-		if a.allowedOrigin(origin) != want {
-			t.Errorf("allowedOrigin(%q) = %v", origin, !want)
+	cases := []struct {
+		origin, host string
+		want         bool
+	}{
+		{"https://music.example.org", "music.example.org", true},
+		{"https://music.example.org", "203.0.113.5:8443", true},
+		{"https://203.0.113.5:8443", "203.0.113.5:8443", true}, // new server reached by IP
+		{"https://localhost:8443", "localhost:8443", true},
+		{"https://evil.test", "203.0.113.5:8443", false},
+		{"http://203.0.113.5:8443", "203.0.113.5:8443", false},
+		{"https://203.0.113.5", "203.0.113.5:8443", false},
+		{"null", "203.0.113.5:8443", false},
+		{"", "203.0.113.5:8443", false},
+	}
+	for _, c := range cases {
+		if a.allowedOrigin(c.origin, c.host) != c.want {
+			t.Errorf("allowedOrigin(%q, %q) = %v", c.origin, c.host, !c.want)
 		}
 	}
 }

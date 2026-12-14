@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"net"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/abnormisdictum/odrerir/internal/settings"
@@ -17,24 +15,17 @@ func (a *API) publicURL() string { return *a.server.Load() }
 
 func (a *API) ssoRedirectURL() string { return a.publicURL() + "/api/v1/auth/sso/callback" }
 
-// allowedOrigin accepts the public address, and the server's own machine
-// (localhost), so a wrong address can always be repaired there.
-func (a *API) allowedOrigin(origin string) bool {
-	if origin == "" {
+// allowedOrigin accepts a state-changing request only when the browser
+// says it comes from a page of this same site: the public address, or the
+// address the request was sent to (host is the request's Host header).
+// Browsers set both themselves, so another site cannot match them. Matching
+// the Host lets an administrator reach a new server by its IP address, and
+// repair a wrong public address, from any computer.
+func (a *API) allowedOrigin(origin, host string) bool {
+	if origin == "" || origin == "null" {
 		return false
 	}
-	if origin == a.publicURL() {
-		return true
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Scheme != "https" {
-		return false
-	}
-	if u.Hostname() == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(u.Hostname())
-	return ip != nil && ip.IsLoopback()
+	return origin == a.publicURL() || (host != "" && origin == "https://"+host)
 }
 
 // Apply puts server settings into effect at once: certificate, key
