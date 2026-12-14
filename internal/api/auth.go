@@ -59,7 +59,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 			internal(w, r, err)
 			return
 		}
-		if org.Disabled {
+		if org.Disabled && !u.Sysadmin {
 			fail(w, http.StatusUnauthorized, badLogin)
 			return
 		}

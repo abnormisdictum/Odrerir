@@ -7,9 +7,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Roles.
+// Roles inside an organization. Being a system administrator is separate
+// (User.Sysadmin), so a system administrator can also be a member.
 const (
-	RoleSysadmin = "sysadmin"
 	RoleOrgAdmin = "org_admin"
 	RoleUser     = "user"
 )
@@ -18,7 +18,8 @@ const (
 type User struct {
 	ID            string     `json:"id"`
 	OrgID         *string    `json:"org_id"`
-	Role          string     `json:"role"`
+	Role          string     `json:"role"` // role in the organization; "" if none
+	Sysadmin      bool       `json:"sysadmin"`
 	Email         string     `json:"email"`
 	Name          string     `json:"name"`
 	Theme         string     `json:"theme"`
@@ -35,13 +36,13 @@ type User struct {
 	LockedUntil   *time.Time `json:"-"`
 }
 
-const userCols = `id, org_id, role, email, name, theme, accent, disabled,
+const userCols = `id, org_id, coalesce(role, ''), is_sysadmin, email, name, theme, accent, disabled,
 	coalesce(password_hash, ''), totp_secret_enc, totp_pending_enc, totp_last_step,
 	sso_subject IS NOT NULL, locked_until, created_at`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.OrgID, &u.Role, &u.Email, &u.Name, &u.Theme, &u.Accent, &u.Disabled,
+	err := row.Scan(&u.ID, &u.OrgID, &u.Role, &u.Sysadmin, &u.Email, &u.Name, &u.Theme, &u.Accent, &u.Disabled,
 		&u.PasswordHash, &u.TOTPSecretEnc, &u.TOTPPending, &u.TOTPLastStep, &u.HasSSO, &u.LockedUntil, &u.CreatedAt)
 	if err != nil {
 		return nil, mapErr(err)
@@ -94,21 +95,38 @@ func (s *Store) ListUsers(ctx context.Context, orgID string) ([]User, error) {
 
 // ListSysadmins lists the system administrators.
 func (s *Store) ListSysadmins(ctx context.Context) ([]User, error) {
-	return scanUsers(s.db.Read.Query(ctx, "SELECT "+userCols+" FROM users WHERE role='sysadmin' ORDER BY email"))
+	return scanUsers(s.db.Read.Query(ctx, "SELECT "+userCols+" FROM users WHERE is_sysadmin ORDER BY email"))
 }
 
 // CountSysadmins counts system administrators.
 func (s *Store) CountSysadmins(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.Write.QueryRow(ctx, "SELECT count(*) FROM users WHERE role='sysadmin'").Scan(&n)
+	err := s.db.Write.QueryRow(ctx, "SELECT count(*) FROM users WHERE is_sysadmin").Scan(&n)
 	return n, err
 }
 
-// CreateUser adds an account with no password. orgID is nil for a sysadmin.
-func (s *Store) CreateUser(ctx context.Context, orgID *string, role, email, name string) (*User, error) {
+// CreateUser adds an organization member with no password.
+func (s *Store) CreateUser(ctx context.Context, orgID, role, email, name string) (*User, error) {
 	return scanUser(s.db.Write.QueryRow(ctx,
 		"INSERT INTO users (org_id, role, email, name) VALUES ($1,$2,$3,$4) RETURNING "+userCols,
 		orgID, role, email, name))
+}
+
+// CreateSysadmin adds a system administrator with no password.
+func (s *Store) CreateSysadmin(ctx context.Context, email, name string) (*User, error) {
+	return scanUser(s.db.Write.QueryRow(ctx,
+		"INSERT INTO users (is_sysadmin, email, name) VALUES (true,$1,$2) RETURNING "+userCols, email, name))
+}
+
+// SetMembership puts a system administrator in an organization with a
+// role, or (orgID nil) takes them out of any.
+func (s *Store) SetMembership(ctx context.Context, id string, orgID *string, role string) error {
+	var r *string
+	if orgID != nil {
+		r = &role
+	}
+	return one(s.db.Write.Exec(ctx,
+		"UPDATE users SET org_id=$2, role=$3, sso_subject=NULL WHERE id=$1 AND is_sysadmin", id, orgID, r))
 }
 
 // UpdateUser sets role and disabled for an account in orgID.
@@ -118,7 +136,7 @@ func (s *Store) UpdateUser(ctx context.Context, orgID, id, role string, disabled
 
 // SetSysadminDisabled enables or disables a system administrator.
 func (s *Store) SetSysadminDisabled(ctx context.Context, id string, disabled bool) error {
-	return one(s.db.Write.Exec(ctx, "UPDATE users SET disabled=$2 WHERE id=$1 AND role='sysadmin'", id, disabled))
+	return one(s.db.Write.Exec(ctx, "UPDATE users SET disabled=$2 WHERE id=$1 AND is_sysadmin", id, disabled))
 }
 
 // SetProfile sets the display name and appearance.
@@ -201,8 +219,10 @@ func (s *Store) UseRecoveryCode(ctx context.Context, id string, hash []byte) err
 }
 
 // LinkSSO records the identity provider subject for an account.
+// System administrators are never linked: an organization's identity
+// provider must not be able to sign in as one.
 func (s *Store) LinkSSO(ctx context.Context, orgID, id, subject string) error {
-	return one(s.db.Write.Exec(ctx, "UPDATE users SET sso_subject=$3 WHERE id=$1 AND org_id=$2", id, orgID, subject))
+	return one(s.db.Write.Exec(ctx, "UPDATE users SET sso_subject=$3 WHERE id=$1 AND org_id=$2 AND NOT is_sysadmin", id, orgID, subject))
 }
 
 // CreateFirstSysadmin adds a system administrator only if none exists yet.
@@ -214,7 +234,7 @@ func (s *Store) CreateFirstSysadmin(ctx context.Context, email, name, hash strin
 			return err
 		}
 		var n int
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM users WHERE role='sysadmin'").Scan(&n); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM users WHERE is_sysadmin").Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {
@@ -222,7 +242,7 @@ func (s *Store) CreateFirstSysadmin(ctx context.Context, email, name, hash strin
 		}
 		var err error
 		u, err = scanUser(tx.QueryRow(ctx,
-			"INSERT INTO users (role, email, name, password_hash) VALUES ('sysadmin',$1,$2,$3) RETURNING "+userCols, email, name, hash))
+			"INSERT INTO users (is_sysadmin, email, name, password_hash) VALUES (true,$1,$2,$3) RETURNING "+userCols, email, name, hash))
 		return err
 	})
 	return u, mapErr(err)

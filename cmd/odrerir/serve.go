@@ -18,7 +18,9 @@ import (
 	"github.com/abnormisdictum/odrerir/internal/api"
 	"github.com/abnormisdictum/odrerir/internal/config"
 	"github.com/abnormisdictum/odrerir/internal/db"
+	"github.com/abnormisdictum/odrerir/internal/replication"
 	"github.com/abnormisdictum/odrerir/internal/secretbox"
+	"github.com/abnormisdictum/odrerir/internal/storage"
 	"github.com/abnormisdictum/odrerir/internal/store"
 	"github.com/abnormisdictum/odrerir/internal/tlsconf"
 	"github.com/abnormisdictum/odrerir/internal/token"
@@ -53,6 +55,13 @@ func serve() error {
 		fmt.Printf("\n  No system administrator yet. Open this link to create one (works once):\n\n  %s/#/bootstrap/%s\n\n", cfg.PublicURL, bootstrap)
 	}
 
+	files, err := openStorage(cfg)
+	if err != nil {
+		return err
+	}
+	replication.EnsureBuckets(ctx, st, files)
+	go replication.Run(ctx, st, files, 30*time.Second)
+
 	go cleanup(ctx, st)
 
 	tc := tlsconf.Server(cfg.PQOnly)
@@ -75,7 +84,7 @@ func serve() error {
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           api.New(st, box, cfg.PublicURL, bootstrap).Handler(web.Static()),
+		Handler:           api.New(st, box, files, cfg.PublicURL, bootstrap).Handler(web.Static()),
 		TLSConfig:         tc,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -140,4 +149,27 @@ func healthcheck() error {
 		return fmt.Errorf("status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// openStorage connects to the main object store and, if configured, the
+// backup store.
+func openStorage(cfg *config.Config) (*storage.Storage, error) {
+	main, err := newTarget(cfg.S3)
+	if err != nil {
+		return nil, err
+	}
+	s := &storage.Storage{Main: main}
+	if cfg.S3Backup != nil {
+		if s.Backup, err = newTarget(*cfg.S3Backup); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func newTarget(t config.S3Target) (*storage.Target, error) {
+	return storage.NewTarget(storage.TargetConfig{
+		Endpoint: t.Endpoint, Region: t.Region,
+		AccessKey: t.AccessKey, SecretKey: t.SecretKey, TrustFile: t.CAFile,
+	})
 }

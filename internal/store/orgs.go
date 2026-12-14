@@ -14,15 +14,16 @@ type Org struct {
 	Name       string    `json:"name"`
 	RequireMFA bool      `json:"require_mfa"`
 	RequireSSO bool      `json:"require_sso"`
+	Replicate  bool      `json:"replicate"` // keep a copy of files in the backup store
 	Disabled   bool      `json:"disabled"`
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-const orgCols = "id, slug, name, require_mfa, require_sso, disabled, created_at"
+const orgCols = "id, slug, name, require_mfa, require_sso, replicate, disabled, created_at"
 
 func scanOrg(row pgx.Row) (*Org, error) {
 	var o Org
-	if err := row.Scan(&o.ID, &o.Slug, &o.Name, &o.RequireMFA, &o.RequireSSO, &o.Disabled, &o.CreatedAt); err != nil {
+	if err := row.Scan(&o.ID, &o.Slug, &o.Name, &o.RequireMFA, &o.RequireSSO, &o.Replicate, &o.Disabled, &o.CreatedAt); err != nil {
 		return nil, mapErr(err)
 	}
 	return &o, nil
@@ -76,9 +77,9 @@ func (s *Store) CreateOrgWithAdmin(ctx context.Context, slug, name, adminEmail, 
 }
 
 // UpdateOrg sets an organization's name and policies.
-func (s *Store) UpdateOrg(ctx context.Context, id, name string, requireMFA, requireSSO bool) error {
-	return one(s.db.Write.Exec(ctx, "UPDATE organizations SET name=$2, require_mfa=$3, require_sso=$4 WHERE id=$1",
-		id, name, requireMFA, requireSSO))
+func (s *Store) UpdateOrg(ctx context.Context, o *Org) error {
+	return one(s.db.Write.Exec(ctx, "UPDATE organizations SET name=$2, require_mfa=$3, require_sso=$4, replicate=$5 WHERE id=$1",
+		o.ID, o.Name, o.RequireMFA, o.RequireSSO, o.Replicate))
 }
 
 // SetOrgDisabled suspends or restores an organization.

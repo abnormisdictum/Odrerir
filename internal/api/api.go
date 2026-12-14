@@ -12,6 +12,7 @@ import (
 	"github.com/abnormisdictum/odrerir/internal/ratelimit"
 	"github.com/abnormisdictum/odrerir/internal/secretbox"
 	"github.com/abnormisdictum/odrerir/internal/sso"
+	"github.com/abnormisdictum/odrerir/internal/storage"
 	"github.com/abnormisdictum/odrerir/internal/store"
 )
 
@@ -20,6 +21,7 @@ type API struct {
 	store     *store.Store
 	box       *secretbox.Box
 	sso       *sso.Client
+	storage   *storage.Storage
 	publicURL *url.URL
 	origin    string
 	bootstrap atomic.Pointer[string] // one-time token to create the first sysadmin; "" once used
@@ -30,8 +32,9 @@ type API struct {
 }
 
 // New returns the API. bootstrapToken is "" when a sysadmin already exists.
-func New(st *store.Store, box *secretbox.Box, publicURL *url.URL, bootstrapToken string) *API {
+func New(st *store.Store, box *secretbox.Box, files *storage.Storage, publicURL *url.URL, bootstrapToken string) *API {
 	a := &API{
+		storage:      files,
 		store:        st,
 		box:          box,
 		sso:          sso.New(publicURL.String() + "/api/v1/auth/sso/callback"),
@@ -95,7 +98,10 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/system/admins", a.sysadmin(a.listSysadmins))
 	m.Handle("POST /api/v1/system/admins", a.sysadmin(a.createSysadmin))
 	m.Handle("PATCH /api/v1/system/admins/{id}", a.sysadmin(a.patchSysadmin))
+	m.Handle("PUT /api/v1/system/admins/{id}/membership", a.sysadmin(a.setMembership))
 	m.Handle("GET /api/v1/system/audit", a.sysadmin(a.systemAudit))
+	m.Handle("GET /api/v1/system/storage", a.sysadmin(a.storageStatus))
+	m.Handle("POST /api/v1/system/storage/test", a.sysadmin(a.storageTest))
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "Not found.") })
 	m.Handle("/", staticFiles(static))

@@ -9,21 +9,22 @@ import (
 // MFARequired reports whether the caller must have two-factor
 // authentication. System administrators always must.
 func MFARequired(c *store.Context) bool {
-	return c.User.Role == store.RoleSysadmin || c.SysRequireMFA || c.OrgRequireMFA
+	return c.User.Sysadmin || c.SysRequireMFA || c.OrgRequireMFA
 }
 
 // SSORequired reports whether the caller must sign in through their
 // organization's identity provider. It never applies to system
 // administrators, so they can always repair a broken SSO setup.
 func SSORequired(c *store.Context) bool {
-	return c.User.Role != store.RoleSysadmin && c.OrgRequireSSO
+	return !c.User.Sysadmin && c.OrgRequireSSO
 }
 
 // EffectiveStage returns the stage a session really has, applying policies
 // that may have changed since sign-in. It returns "" when the session must
-// end (account or organization disabled, or SSO now required).
+// end (account or organization disabled, or SSO now required). A disabled
+// organization does not lock out a system administrator who belongs to it.
 func EffectiveStage(c *store.Context) string {
-	if c.User.Disabled || c.OrgDisabled {
+	if c.User.Disabled || (c.OrgDisabled && !c.User.Sysadmin) {
 		return ""
 	}
 	if SSORequired(c) && !c.Session.ViaSSO {
@@ -48,7 +49,7 @@ func StageAfterPassword(hasMFA, mfaRequired bool) string {
 }
 
 // IsSysadmin reports whether the caller is a system administrator.
-func IsSysadmin(c *store.Context) bool { return c.User.Role == store.RoleSysadmin }
+func IsSysadmin(c *store.Context) bool { return c.User.Sysadmin }
 
 // CanManageOrg reports whether the caller may administer orgID.
 func CanManageOrg(c *store.Context, orgID string) bool {
@@ -60,3 +61,11 @@ func CanManageOrg(c *store.Context, orgID string) bool {
 
 // ValidOrgRole reports whether role can be given to an organization member.
 func ValidOrgRole(role string) bool { return role == store.RoleOrgAdmin || role == store.RoleUser }
+
+// CanManageUser reports whether the caller may change target, a member of
+// an organization the caller manages. Only system administrators may change
+// another system administrator, so an organization admin cannot take over
+// a platform account by resetting its password.
+func CanManageUser(c *store.Context, target *store.User) bool {
+	return IsSysadmin(c) || !target.Sysadmin
+}

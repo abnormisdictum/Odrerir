@@ -36,7 +36,7 @@ const routes = {
   system: [system.page, isSys],
 };
 
-function isSys(me) { return me.user.role === "sysadmin"; }
+function isSys(me) { return me.user.sysadmin; }
 
 async function route() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
@@ -84,6 +84,7 @@ function shell(me, parts, content) {
         link("#/system/orgs", "Organizations"),
         link("#/system/admins", "System admins"),
         link("#/system/settings", "Security policy"),
+        link("#/system/storage", "Storage"),
         link("#/system/audit", "Activity log"),
       ],
       h("div", { class: "spacer" }),
@@ -99,11 +100,12 @@ export async function logout() {
 }
 
 function home(parts, me) {
-  const roleName = { sysadmin: "system administrator", org_admin: "organization administrator", user: "member" }[me.user.role];
+  const orgRole = { org_admin: "an administrator", user: "a member" }[me.user.role];
+  const roles = [me.user.sysadmin && "a system administrator", orgRole && `${orgRole} of ${me.org_name}`].filter(Boolean);
   return [
     h("p", { class: "label" }, "By the people, for the listeners, of the artists."),
     h("h1", {}, me.user.name ? `Welcome, ${me.user.name}` : "Welcome"),
-    h("p", { class: "muted" }, `You are signed in as a ${roleName}${me.org_name ? " of " + me.org_name : ""}.`),
+    h("p", { class: "muted" }, `You are signed in as ${roles.join(" and ")}.`),
     h("div", { class: "card stack" },
       h("h2", {}, "Your security"),
       h("p", {}, me.user.mfa ? "Two-factor authentication is on." : "Two-factor authentication is off. Turning it on protects your account if your password leaks."),

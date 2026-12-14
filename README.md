@@ -18,9 +18,9 @@ What we care about:
 
 ## Status
 
-The platform foundation is in place: a multi-tenant server with a web interface, accounts for system administrators, organization administrators and members, two-factor authentication and single sign-on. The music pipeline (upload, encryption, purchase and playback) described in the [security and delivery design](docs/design/security-and-delivery.md) is the next step and is not built yet.
+The platform foundation is in place: a multi-tenant server with a web interface, accounts for system administrators, organization administrators and members, two-factor authentication, single sign-on, and file storage (SeaweedFS) with optional backup copies. The music pipeline (upload, encryption, purchase and playback) described in the [security and delivery design](docs/design/security-and-delivery.md) is the next step and is not built yet.
 
-How the platform is built, and why, is in [docs/design/platform.md](docs/design/platform.md).
+How the platform is built, and why, is in [docs/design/platform.md](docs/design/platform.md), and file storage in [docs/design/storage.md](docs/design/storage.md).
 
 ## Try it on your computer
 
@@ -51,8 +51,8 @@ To stop: `docker compose down`. Your data stays in Docker volumes; `docker compo
 
 ### What you can do
 
-- **System administrator:** create organizations (each gets its first admin and a one-time set-password link), add other system administrators, require two-factor authentication for everyone, see the activity log for the whole platform.
-- **Organization administrator:** add people and give them set-password links, make them admins or members, disable them, reset a password or a lost phone, require two-factor authentication or single sign-on for the organization, connect an OpenID Connect identity provider (Microsoft Entra ID, Google Workspace, Okta, Keycloak and others), see the organization's activity log.
+- **System administrator:** create organizations (each gets its first admin and a one-time set-password link), add other system administrators, join an organization as a member or admin, require two-factor authentication for everyone, check and test file storage, require a backup copy of every organization's files, see the activity log for the whole platform.
+- **Organization administrator:** add people and give them set-password links, make them admins or members, disable them, reset a password or a lost phone, require two-factor authentication or single sign-on for the organization, keep a backup copy of the organization's files (once a backup store is set up), connect an OpenID Connect identity provider (Microsoft Entra ID, Google Workspace, Okta, Keycloak and others), see the organization's activity log.
 - **Everyone:** change name and password, turn two-factor authentication on or off (unless required), see and end sessions, and choose a light, dark or system theme with one of 20 accent colours.
 
 ## Running it on a server
@@ -67,10 +67,28 @@ Set these before `docker compose up -d`, in a file named `.env` next to `compose
 | `ODRERIR_TLS_CERT_FILE`, `ODRERIR_TLS_KEY_FILE` | Your own certificate and key, inside the container | the self-made one |
 | `ODRERIR_TLS_PQ_ONLY` | `false` also lets older browsers connect, without post-quantum protection | `true` |
 | `ODRERIR_DB_READ_URL` | A read-only PostgreSQL replica, when you add one | not set |
+| `ODRERIR_S3_BACKUP_ENDPOINT` | The backup file store (see Storage below) | not set |
 
 To get a free certificate automatically from Let's Encrypt instead, set `ODRERIR_ACME_DOMAIN` to your domain, publish the server on port 443 (`ODRERIR_PORT=443`) and give it a volume for `/var/lib/odrerir/acme`.
 
 Back up the `secrets` volume together with the database: it holds the master key that protects two-factor secrets and SSO client secrets. Without it those cannot be read.
+
+### Storage and backup copies
+
+Files are kept in a SeaweedFS store that starts with everything else. To also keep backup copies on a second store, and read from it when the main one is down:
+
+1. Add these two lines to `.env`:
+
+   ```
+   COMPOSE_PROFILES=backup
+   ODRERIR_S3_BACKUP_ENDPOINT=https://storage-backup:8333
+   ```
+
+2. Run `docker compose up -d` again.
+3. Sign in as a system administrator and open **Storage**: both stores should say "Working". **Test storage** writes and reads a small file in each.
+4. Turn backup copies on for everyone (System → Security policy), or let each organization's admin turn them on under its own Security policy.
+
+The bundled backup store runs on the same machine, which is good for trying it out. For real protection, run it on another machine and point `ODRERIR_S3_BACKUP_ENDPOINT` at it. Back up the `storage` volume like the database.
 
 ### Growing later
 

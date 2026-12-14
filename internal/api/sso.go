@@ -123,7 +123,7 @@ func (a *API) ssoCallback(w http.ResponseWriter, r *http.Request) {
 func (a *API) ssoUser(ctx context.Context, orgID string, id *sso.Identity) (*store.User, error) {
 	u, err := a.store.UserBySSO(ctx, orgID, id.Subject)
 	if err == nil || !errors.Is(err, store.ErrNotFound) {
-		return u, err
+		return u, err // LinkSSO never links a system administrator
 	}
 	email := normEmail(id.Email)
 	if email == "" || !id.EmailVerified {
@@ -131,6 +131,8 @@ func (a *API) ssoUser(ctx context.Context, orgID string, id *sso.Identity) (*sto
 	}
 	u, err = a.store.UserByEmail(ctx, email)
 	switch {
+	case err == nil && u.Sysadmin:
+		return nil, errors.New("sso: system administrators sign in with a password and 2FA")
 	case err == nil && u.OrgID != nil && *u.OrgID == orgID:
 		if err := a.store.LinkSSO(ctx, orgID, u.ID, id.Subject); err != nil {
 			return nil, err
@@ -142,7 +144,7 @@ func (a *API) ssoUser(ctx context.Context, orgID string, id *sso.Identity) (*sto
 		return nil, err
 	}
 	name, _ := cleanName(id.Name, false)
-	u, err = a.store.CreateUser(ctx, &orgID, store.RoleUser, email, name)
+	u, err = a.store.CreateUser(ctx, orgID, store.RoleUser, email, name)
 	if err != nil {
 		return nil, err
 	}

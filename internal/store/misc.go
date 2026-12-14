@@ -37,19 +37,20 @@ func (s *Store) ConsumeSetupToken(ctx context.Context, t string) (string, error)
 
 // SystemSettings are platform-wide policies.
 type SystemSettings struct {
-	RequireMFA bool `json:"require_mfa"`
+	RequireMFA   bool `json:"require_mfa"`
+	ReplicateAll bool `json:"replicate_all"` // every organization keeps a backup copy
 }
 
 // GetSystemSettings reads the platform policies.
 func (s *Store) GetSystemSettings(ctx context.Context) (*SystemSettings, error) {
 	var x SystemSettings
-	err := s.db.Write.QueryRow(ctx, "SELECT require_mfa FROM system_settings").Scan(&x.RequireMFA)
+	err := s.db.Write.QueryRow(ctx, "SELECT require_mfa, replicate_all FROM system_settings").Scan(&x.RequireMFA, &x.ReplicateAll)
 	return &x, err
 }
 
 // SetSystemSettings writes the platform policies.
 func (s *Store) SetSystemSettings(ctx context.Context, x SystemSettings) error {
-	_, err := s.db.Write.Exec(ctx, "UPDATE system_settings SET require_mfa=$1, updated_at=now()", x.RequireMFA)
+	_, err := s.db.Write.Exec(ctx, "UPDATE system_settings SET require_mfa=$1, replicate_all=$2, updated_at=now()", x.RequireMFA, x.ReplicateAll)
 	return err
 }
 

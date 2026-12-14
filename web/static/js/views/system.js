@@ -5,7 +5,7 @@ import { state } from "../app.js";
 import { auditTable } from "./org.js";
 
 export async function page(parts) {
-  const tabs = { orgs, admins, settings, audit };
+  const tabs = { orgs, admins, settings, storage, audit };
   return (tabs[parts[1]] || orgs)();
 }
 
@@ -52,11 +52,13 @@ async function orgs() {
 }
 
 async function admins() {
-  const { users } = await get("/system/admins");
+  const [{ users }, { orgs: orgList }] = await Promise.all([get("/system/admins"), get("/orgs")]);
+  const orgName = Object.fromEntries(orgList.map((o) => [o.id, o.name]));
   const result = h("div", {});
   const row = (u) => {
     const tr = h("tr", {},
       h("td", {}, u.name || u.email, h("div", { class: "small muted" }, u.email)),
+      h("td", { class: "small" }, membership(u, orgList, orgName)),
       h("td", { class: "small" }, u.mfa ? "2FA on" : "2FA at next sign-in", u.disabled && [" ", h("span", { class: "badge off" }, "Disabled")]),
       h("td", { class: "actions" }, u.id !== state.me.user.id && h("button", { class: "btn danger small", type: "button", onclick: async () => {
         await patch(`/system/admins/${u.id}`, { disabled: !u.disabled });
@@ -68,7 +70,7 @@ async function admins() {
   const tbody = h("tbody", {}, users.map(row));
   return h("div", {},
     h("h1", {}, "System admins"),
-    h("p", { class: "muted" }, "System admins manage every organization. They always use two-factor authentication."),
+    h("p", { class: "muted" }, "System admins manage every organization. They always use two-factor authentication, never single sign-on. A system admin can also be a member or admin of one organization."),
     h("section", { class: "card" },
       h("h2", {}, "Add a system admin"),
       form([field("Email", { name: "email", type: "email", required: true }), field("Name", { name: "name", maxlength: 200 })],
@@ -82,6 +84,25 @@ async function admins() {
     h("section", { class: "card" }, h("table", {}, tbody)));
 }
 
+// membership lets a system admin also belong to one organization.
+function membership(u, orgList, orgName) {
+  const label = h("span", {}, u.org_id ? `${orgName[u.org_id] || "?"} (${u.role === "org_admin" ? "admin" : "member"})` : "No organization");
+  const orgSel = h("select", { name: "org_id", "aria-label": "Organization" },
+    h("option", { value: "" }, "No organization"),
+    orgList.map((o) => h("option", { value: o.id, selected: o.id === u.org_id }, o.name)));
+  const roleSel = h("select", { name: "role", "aria-label": "Role" },
+    h("option", { value: "user", selected: u.role !== "org_admin" }, "Member"),
+    h("option", { value: "org_admin", selected: u.role === "org_admin" }, "Admin"));
+  return h("details", {}, h("summary", {}, label),
+    form([orgSel, roleSel], "Save", async ({ org_id, role }) => {
+      await put(`/system/admins/${u.id}/membership`, { org_id, role });
+      Object.assign(u, { org_id: org_id || null, role: org_id ? role : "" });
+      label.textContent = org_id ? `${orgName[org_id]} (${role === "org_admin" ? "admin" : "member"})` : "No organization";
+      toast("Membership saved.");
+      if (u.id === state.me.user.id) location.reload();
+    }));
+}
+
 async function settings() {
   const s = await get("/system/settings");
   return h("div", {},
@@ -92,10 +113,40 @@ async function settings() {
           h("span", {}, h("strong", {}, "Require two-factor authentication for everyone"), h("br"),
             h("span", { class: "small muted" }, "Applies to every organization, on top of their own policy. Single sign-on users are covered by their identity provider."))),
         h("p", { class: "small muted" }, "To require single sign-on for an organization, open it from Organizations and use its security policy."),
+        h("label", { class: "check" }, h("input", { type: "checkbox", name: "replicate_all", checked: s.replicate_all }),
+          h("span", {}, h("strong", {}, "Keep a backup copy of every organization's files"), h("br"),
+            h("span", { class: "small muted" }, "Needs a backup store (see Storage). When off, each organization's admins can still choose it for their own files."))),
       ], "Save policy", async (data) => {
-        await put("/system/settings", { require_mfa: data.require_mfa === "on" });
+        await put("/system/settings", { require_mfa: data.require_mfa === "on", replicate_all: data.replicate_all === "on" });
         toast("Policy saved.");
       })));
+}
+
+// storage shows where files are kept and whether each store answers.
+async function storage() {
+  const s = await get("/system/storage");
+  const status = (t) => !t.configured ? "Not set up" : t.ok ? "Working" : "Not reachable";
+  const result = h("p", { class: "small" });
+  return h("div", {},
+    h("h1", {}, "Storage"),
+    h("section", { class: "card" }, h("table", {}, h("tbody", {},
+      h("tr", {}, h("th", {}, "Main store"), h("td", {}, status(s.main)), h("td", { class: "small mono" }, s.main.endpoint || "")),
+      h("tr", {}, h("th", {}, "Backup store"), h("td", {}, status(s.backup)), h("td", { class: "small mono" }, s.backup.endpoint || "")),
+      h("tr", {}, h("th", {}, "Backup copies waiting"), h("td", { colspan: 2 }, String(s.pending_copies)))))),
+    h("section", { class: "card stack" },
+      h("p", { class: "small muted" }, "Writes, reads back and deletes a small test file in each store."),
+      h("div", {}, h("button", { class: "btn secondary", type: "button", onclick: async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const r = await post("/system/storage/test");
+          result.textContent = Object.entries(r).map(([k, v]) => `${k === "main" ? "Main" : "Backup"} store: ${v}`).join(". ");
+        } catch (x) {
+          result.textContent = x.message;
+        } finally { btn.disabled = false; }
+      } }, "Test storage")),
+      result),
+    h("p", { class: "small muted" }, "How to add storage servers or a backup store is described in the README, under Storage."));
 }
 
 async function audit() {

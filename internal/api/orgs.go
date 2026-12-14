@@ -22,7 +22,17 @@ func (a *API) getOrg(w http.ResponseWriter, r *http.Request, c *store.Context) {
 		internal(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, org)
+	sys, err := a.store.GetSystemSettings(r.Context())
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"org": org,
+		// What the settings page needs to explain the replication choice.
+		"backup_available":    a.storage.HasBackup(),
+		"replicate_by_system": sys.ReplicateAll,
+	})
 }
 
 // patchOrg changes the name and the force-2FA / force-SSO policies.
@@ -31,6 +41,7 @@ func (a *API) patchOrg(w http.ResponseWriter, r *http.Request, c *store.Context)
 		Name       *string
 		RequireMFA *bool `json:"require_mfa"`
 		RequireSSO *bool `json:"require_sso"`
+		Replicate  *bool `json:"replicate"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -53,6 +64,14 @@ func (a *API) patchOrg(w http.ResponseWriter, r *http.Request, c *store.Context)
 	if in.RequireSSO != nil {
 		org.RequireSSO = *in.RequireSSO
 	}
+	wasReplicated := org.Replicate
+	if in.Replicate != nil {
+		org.Replicate = *in.Replicate
+	}
+	if org.Replicate && !wasReplicated && !a.storage.HasBackup() {
+		fail(w, http.StatusBadRequest, "No backup store is set up yet. Ask a system administrator.")
+		return
+	}
 	if org.RequireSSO {
 		p, err := a.store.SSOProviderFor(r.Context(), org.ID)
 		if err != nil || !p.Enabled {
@@ -65,9 +84,12 @@ func (a *API) patchOrg(w http.ResponseWriter, r *http.Request, c *store.Context)
 			return
 		}
 	}
-	if err := a.store.UpdateOrg(r.Context(), org.ID, org.Name, org.RequireMFA, org.RequireSSO); err != nil {
+	if err := a.store.UpdateOrg(r.Context(), org); err != nil {
 		internal(w, r, err)
 		return
+	}
+	if org.Replicate && !wasReplicated {
+		a.queueFullSync(r, org.ID)
 	}
 	a.audit(r, &org.ID, &c.User.ID, "org.updated", org.Slug)
 	writeJSON(w, http.StatusOK, org)
@@ -95,7 +117,7 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request, c *store.Contex
 		fail(w, http.StatusBadRequest, "Enter a valid email address, name and role.")
 		return
 	}
-	u, err := a.store.CreateUser(r.Context(), &orgID, in.Role, email, name)
+	u, err := a.store.CreateUser(r.Context(), orgID, in.Role, email, name)
 	if errors.Is(err, store.ErrConflict) {
 		fail(w, http.StatusConflict, "An account with this email already exists.")
 		return
@@ -135,6 +157,10 @@ func (a *API) patchUser(w http.ResponseWriter, r *http.Request, c *store.Context
 		fail(w, http.StatusNotFound, "Not found.")
 		return
 	}
+	if !auth.CanManageUser(c, u) {
+		fail(w, http.StatusForbidden, "Only a system administrator can change a system administrator.")
+		return
+	}
 	if in.Role != nil {
 		if !auth.ValidOrgRole(*in.Role) {
 			fail(w, http.StatusBadRequest, "Unknown role.")
@@ -164,6 +190,10 @@ func (a *API) resetPassword(w http.ResponseWriter, r *http.Request, c *store.Con
 		fail(w, http.StatusNotFound, "Not found.")
 		return
 	}
+	if !auth.CanManageUser(c, u) {
+		fail(w, http.StatusForbidden, "Only a system administrator can change a system administrator.")
+		return
+	}
 	a.store.DeleteUserSessions(r.Context(), u.ID, "")
 	a.audit(r, &orgID, &c.User.ID, "user.reset_password", u.Email)
 	a.respondWithSetupLink(w, r, u)
@@ -175,6 +205,10 @@ func (a *API) resetMFA(w http.ResponseWriter, r *http.Request, c *store.Context)
 	u, err := a.store.UserInOrg(r.Context(), orgID, r.PathValue("id"))
 	if err != nil {
 		fail(w, http.StatusNotFound, "Not found.")
+		return
+	}
+	if !auth.CanManageUser(c, u) {
+		fail(w, http.StatusForbidden, "Only a system administrator can change a system administrator.")
 		return
 	}
 	if err := a.store.ClearTOTP(r.Context(), u.ID); err != nil {

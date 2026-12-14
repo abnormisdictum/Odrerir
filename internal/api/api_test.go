@@ -14,7 +14,7 @@ import (
 func testHandler(t *testing.T) http.Handler {
 	u, _ := url.Parse("https://odrerir.test")
 	static := fstest.MapFS{"index.html": {Data: []byte("<!DOCTYPE html>")}, "css/app.css": {Data: []byte("body{}")}}
-	return New(nil, nil, u, "").Handler(static)
+	return New(nil, nil, nil, u, "").Handler(static)
 }
 
 func do(h http.Handler, method, path, origin, body string) *httptest.ResponseRecorder {

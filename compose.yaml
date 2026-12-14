@@ -18,7 +18,7 @@ services:
       - secrets:/secrets
     network_mode: none
     cap_drop: [ALL]
-    cap_add: [CHOWN]
+    cap_add: [CHOWN, DAC_OVERRIDE] # to hand each file to the container that uses it
     security_opt: ["no-new-privileges:true"]
     restart: "no"
 
@@ -68,6 +68,62 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # S3-compatible object storage (SeaweedFS) for audio and other files.
+  # Only its S3 API leaves the container, over TLS 1.3 with the post-quantum
+  # key exchange and a pinned ML-DSA-65 certificate; the parts inside talk
+  # over loopback. See docs/design/storage.md for backup copies and failover.
+  storage: &storage
+    image: chrislusf/seaweedfs:4.57
+    depends_on:
+      secrets: { condition: service_completed_successfully }
+    command:
+      - server
+      - -dir=/data
+      - -master.telemetry=false
+      - -ip=127.0.0.1
+      - -ip.bind=127.0.0.1
+      - -master.volumeSizeLimitMB=1024
+      - -volume.max=0
+      - -filer
+      - -filer.disableDirListing
+      - -filer.encryptVolumeData
+      - -s3
+      - -s3.ip.bind=0.0.0.0
+      - -s3.port=8333
+      - -s3.cert.file=/etc/seaweedfs/s3.crt
+      - -s3.key.file=/etc/seaweedfs/s3.key
+      - -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - storage:/data
+      - type: volume
+        source: secrets
+        target: /etc/seaweedfs
+        read_only: true
+        volume: { subpath: storage }
+    networks: [storage]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8888/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # Optional second, separate store that keeps a copy of the files of the
+  # organizations that turn on replication. Start it with
+  # `docker compose --profile backup up -d` (see README). In production this
+  # belongs on another machine or site.
+  storage-backup:
+    <<: *storage
+    profiles: [backup]
+    volumes:
+      - storage-backup:/data
+      - type: volume
+        source: secrets
+        target: /etc/seaweedfs
+        read_only: true
+        volume: { subpath: storage-backup }
+
   # Applies database migrations as the owner, then exits. The web server
   # never sees the owner password.
   migrate:
@@ -96,6 +152,7 @@ services:
     pull_policy: never # built by the "secrets" service above
     depends_on:
       migrate: { condition: service_completed_successfully }
+      storage: { condition: service_healthy }
     command: ["serve"]
     environment:
       ODRERIR_PUBLIC_URL: ${ODRERIR_PUBLIC_URL:-https://localhost:8443}
@@ -108,6 +165,15 @@ services:
       ODRERIR_DB_CA_FILE: /run/odrerir/db.crt
       ODRERIR_DB_PASSWORD_FILE: /run/odrerir/db_password
       ODRERIR_MASTER_KEY_FILE: /run/odrerir/master.key
+      ODRERIR_S3_ENDPOINT: https://storage:8333
+      ODRERIR_S3_CA_FILE: /run/odrerir/s3.crt
+      ODRERIR_S3_ACCESS_KEY_FILE: /run/odrerir/s3_access_key
+      ODRERIR_S3_SECRET_KEY_FILE: /run/odrerir/s3_secret_key
+      # The backup store, when used (empty = no backup store):
+      ODRERIR_S3_BACKUP_ENDPOINT: ${ODRERIR_S3_BACKUP_ENDPOINT:-}
+      ODRERIR_S3_BACKUP_CA_FILE: /run/odrerir/s3-backup.crt
+      ODRERIR_S3_BACKUP_ACCESS_KEY_FILE: /run/odrerir/s3-backup_access_key
+      ODRERIR_S3_BACKUP_SECRET_KEY_FILE: /run/odrerir/s3-backup_secret_key
     ports:
       - "${ODRERIR_PORT:-8443}:8443"
     volumes:
@@ -119,7 +185,7 @@ services:
       # For Let's Encrypt (ODRERIR_ACME_DOMAIN), also add:
       # - acme:/var/lib/odrerir/acme
       # and an "acme:" entry under volumes at the end of this file.
-    networks: [db, web]
+    networks: [db, storage, web]
     <<: *hardening
     healthcheck:
       test: ["CMD", "/odrerir", "healthcheck"]
@@ -131,8 +197,12 @@ services:
 networks:
   db:
     internal: true # the database is never reachable from outside
+  storage:
+    internal: true # nor is the object store
   web: {}
 
 volumes:
   pgdata:
   secrets:
+  storage:
+  storage-backup:

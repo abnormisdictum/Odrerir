@@ -66,7 +66,7 @@ func (s *Store) SessionContext(ctx context.Context, tok string) (*Context, error
 	var c Context
 	u := &c.User
 	err := s.db.Write.QueryRow(ctx, `SELECT s.id, s.user_id, s.stage, s.via_sso, s.created_at, s.last_seen_at, s.ip, s.user_agent,
-		u.id, u.org_id, u.role, u.email, u.name, u.theme, u.accent, u.disabled,
+		u.id, u.org_id, coalesce(u.role, ''), u.is_sysadmin, u.email, u.name, u.theme, u.accent, u.disabled,
 		u.password_hash IS NOT NULL, u.totp_secret_enc IS NOT NULL, u.sso_subject IS NOT NULL, u.created_at,
 		coalesce(o.name, ''), coalesce(o.disabled, false), coalesce(o.require_mfa, false), coalesce(o.require_sso, false),
 		st.require_mfa
@@ -78,7 +78,7 @@ func (s *Store) SessionContext(ctx context.Context, tok string) (*Context, error
 		  AND s.created_at > now() - $2::interval`, token.Hash(tok), MaxLifetime.String()).Scan(
 		&c.Session.ID, &c.Session.UserID, &c.Session.Stage, &c.Session.ViaSSO, &c.Session.CreatedAt, &c.Session.LastSeenAt,
 		&c.Session.IP, &c.Session.UserAgent,
-		&u.ID, &u.OrgID, &u.Role, &u.Email, &u.Name, &u.Theme, &u.Accent, &u.Disabled,
+		&u.ID, &u.OrgID, &u.Role, &u.Sysadmin, &u.Email, &u.Name, &u.Theme, &u.Accent, &u.Disabled,
 		&u.HasPassword, &u.HasMFA, &u.HasSSO, &u.CreatedAt,
 		&c.OrgName, &c.OrgDisabled, &c.OrgRequireMFA, &c.OrgRequireSSO, &c.SysRequireMFA)
 	if err != nil {

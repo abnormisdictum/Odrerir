@@ -25,6 +25,18 @@ type Config struct {
 	DBReadURL    string // optional replica URL for reads; defaults to DBURL
 	DBPassword   string
 	DBCAFile     string // CA that signed the database certificate
+
+	S3       S3Target  // main object store (required)
+	S3Backup *S3Target // optional separate backup store
+}
+
+// S3Target is one S3-compatible endpoint.
+type S3Target struct {
+	Endpoint  string
+	Region    string
+	AccessKey string
+	SecretKey string
+	CAFile    string
 }
 
 // Env returns the variable or a default.
@@ -87,5 +99,40 @@ func Load() (*Config, error) {
 	if c.MasterKey, err = base64.StdEncoding.DecodeString(mk); err != nil || len(c.MasterKey) != 32 {
 		return nil, errors.New("master key must be 32 bytes, base64 encoded")
 	}
+	s3, err := loadS3("ODRERIR_S3")
+	if err != nil {
+		return nil, err
+	}
+	if s3 == nil {
+		return nil, errors.New("ODRERIR_S3_ENDPOINT is required")
+	}
+	c.S3 = *s3
+	if c.S3Backup, err = loadS3("ODRERIR_S3_BACKUP"); err != nil {
+		return nil, err
+	}
 	return c, nil
+}
+
+// loadS3 reads PREFIX_ENDPOINT, PREFIX_CA_FILE and the key files. It returns
+// nil when PREFIX_ENDPOINT is empty.
+func loadS3(prefix string) (*S3Target, error) {
+	t := &S3Target{
+		Endpoint: Env(prefix+"_ENDPOINT", ""),
+		Region:   Env(prefix+"_REGION", "us-east-1"),
+		CAFile:   Env(prefix+"_CA_FILE", ""),
+	}
+	if t.Endpoint == "" {
+		return nil, nil
+	}
+	if t.CAFile == "" {
+		return nil, fmt.Errorf("%s_CA_FILE is required", prefix)
+	}
+	var err error
+	if t.AccessKey, err = ReadSecret(prefix + "_ACCESS_KEY_FILE"); err != nil {
+		return nil, err
+	}
+	if t.SecretKey, err = ReadSecret(prefix + "_SECRET_KEY_FILE"); err != nil {
+		return nil, err
+	}
+	return t, nil
 }
