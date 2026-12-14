@@ -16,7 +16,7 @@ Code is split into small packages that each do one job: `password` (Argon2id), `
 ## 2. Tenants and roles
 
 - An **organization** is a tenant. Every member account belongs to exactly one organization; the database enforces it.
-- **System administrators** belong to no organization and manage all of them. They always use two-factor authentication, and they are never forced onto SSO, so they can repair a broken SSO setup.
+- **System administrators** manage all organizations. A system administrator can also be a member or admin of one organization (System admins → their organization); their platform rights do not change, and an organization admin cannot change, reset or disable them. They always use two-factor authentication, and they are never forced onto SSO, so they can repair a broken SSO setup.
 - **Organization administrators** manage their own organization only. Every organization route checks that the organization in the URL is the caller's own (or that the caller is a system administrator), and every query on tenant data includes the organization ID.
 - **Members** manage their own account.
 
@@ -79,7 +79,7 @@ Notes:
 
 ## 7. Not done yet
 
-- Object storage (S3-compatible) is chosen but not wired in: nothing stores files yet. It arrives with the upload pipeline.
+- Object storage (SeaweedFS) is wired in with optional backup copies and failover (see [storage.md](storage.md)), but nothing uploads files yet. That arrives with the upload pipeline.
 - No email: set-password links are shown to the administrator to pass on.
 - Passkeys (WebAuthn) are not offered yet.
 - Rate limits are kept per server; with several servers each keeps its own (account lockout is in the database and is shared).

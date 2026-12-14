@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/abnormisdictum/odrerir/internal/auth"
 	"github.com/abnormisdictum/odrerir/internal/store"
 )
 
@@ -42,6 +43,7 @@ func (a *API) createOrg(w http.ResponseWriter, r *http.Request, c *store.Context
 		return
 	}
 	a.audit(r, &org.ID, &c.User.ID, "org.created", org.Slug)
+	a.ensureBuckets(r, org.ID)
 	tok, err := a.store.CreateSetupToken(r.Context(), admin.ID)
 	if err != nil {
 		internal(w, r, err)
@@ -81,9 +83,28 @@ func (a *API) putSystemSettings(w http.ResponseWriter, r *http.Request, c *store
 	if !decode(w, r, &in) {
 		return
 	}
+	before, err := a.store.GetSystemSettings(r.Context())
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	if in.ReplicateAll && !before.ReplicateAll && !a.storage.HasBackup() {
+		fail(w, http.StatusBadRequest, "Set up a backup store before requiring replication.")
+		return
+	}
 	if err := a.store.SetSystemSettings(r.Context(), in); err != nil {
 		internal(w, r, err)
 		return
+	}
+	if in.ReplicateAll && !before.ReplicateAll {
+		orgs, err := a.store.ListOrgs(r.Context())
+		if err != nil {
+			internal(w, r, err)
+			return
+		}
+		for _, o := range orgs {
+			a.queueFullSync(r, o.ID)
+		}
 	}
 	a.audit(r, nil, &c.User.ID, "system.settings", "")
 	writeJSON(w, http.StatusOK, in)
@@ -109,7 +130,7 @@ func (a *API) createSysadmin(w http.ResponseWriter, r *http.Request, c *store.Co
 		fail(w, http.StatusBadRequest, "Enter a valid email address and name.")
 		return
 	}
-	u, err := a.store.CreateUser(r.Context(), nil, store.RoleSysadmin, email, name)
+	u, err := a.store.CreateSysadmin(r.Context(), email, name)
 	if errors.Is(err, store.ErrConflict) {
 		fail(w, http.StatusConflict, "An account with this email already exists.")
 		return
@@ -152,4 +173,40 @@ func (a *API) systemAudit(w http.ResponseWriter, r *http.Request, c *store.Conte
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
+}
+
+// setMembership puts a system administrator into an organization (with
+// a role there) or, with an empty org_id, takes them out of it.
+func (a *API) setMembership(w http.ResponseWriter, r *http.Request, c *store.Context) {
+	var in struct {
+		OrgID string `json:"org_id"`
+		Role  string
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	var orgID *string
+	target := "none"
+	if in.OrgID != "" {
+		if !auth.ValidOrgRole(in.Role) {
+			fail(w, http.StatusBadRequest, "Choose a role in the organization.")
+			return
+		}
+		org, err := a.store.OrgByID(r.Context(), in.OrgID)
+		if err != nil {
+			fail(w, http.StatusBadRequest, "That organization does not exist.")
+			return
+		}
+		orgID, target = &org.ID, org.Slug+" as "+in.Role
+	}
+	id := r.PathValue("id")
+	if err := a.store.SetMembership(r.Context(), id, orgID, in.Role); errors.Is(err, store.ErrNotFound) {
+		fail(w, http.StatusNotFound, "Not found.")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	a.audit(r, orgID, &c.User.ID, "sysadmin.membership", target)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

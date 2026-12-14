@@ -3,12 +3,13 @@ import { h, form, field, toast, copyBox, date } from "../dom.js";
 import { get, post, patch, put } from "../api.js";
 import { state } from "../app.js";
 
-const roleLabel = { org_admin: "Admin", user: "Member", sysadmin: "System admin" };
+const roleLabel = { org_admin: "Admin", user: "Member" };
 
 export async function page(parts) {
   const orgID = parts[1];
   const tab = parts[2] || "users";
-  const org = await get(`/orgs/${orgID}`);
+  const info = await get(`/orgs/${orgID}`);
+  const org = info.org;
   const base = `/orgs/${orgID}`;
   const tabs = { users, settings, sso, audit };
   const render = tabs[tab] || users;
@@ -16,9 +17,9 @@ export async function page(parts) {
   const tabLink = (id, label) => h("a", { class: "btn secondary small", href: `#/orgs/${orgID}/${id}`, "aria-current": here === `#/orgs/${orgID}/${id}` ? "page" : null }, label);
   return [
     h("p", { class: "label" }, org.name, org.disabled ? " (disabled)" : ""),
-    state.me.user.role === "sysadmin" && h("nav", { class: "row tabs", "aria-label": "Organization" },
+    state.me.user.sysadmin && h("nav", { class: "row tabs", "aria-label": "Organization" },
       tabLink("users", "People"), tabLink("settings", "Security policy"), tabLink("sso", "Single sign-on"), tabLink("audit", "Activity log")),
-    await render(base, org),
+    await render(base, org, info),
   ];
 }
 
@@ -56,12 +57,14 @@ async function users(base, org) {
 }
 
 function userRow(base, u, showLink) {
-  const self = u.id === state.me.user.id;
+  // Only system admins may change a system admin (or themselves: never).
+  const locked = u.id === state.me.user.id || (u.sysadmin && !state.me.user.sysadmin);
   const row = h("tr", {},
     h("td", {}, h("div", {}, u.name || u.email), u.name && h("div", { class: "small muted" }, u.email)),
-    h("td", {}, roleLabel[u.role], u.disabled && [" ", h("span", { class: "badge off" }, "Disabled")]),
+    h("td", {}, roleLabel[u.role], u.sysadmin && [" ", h("span", { class: "badge" }, "System admin")],
+      u.disabled && [" ", h("span", { class: "badge off" }, "Disabled")]),
     h("td", { class: "small" }, [u.sso && "SSO", u.has_password && "Password", u.mfa && "2FA"].filter(Boolean).join(" · ") || "Not set up"),
-    h("td", { class: "actions" }, !self && h("details", {}, h("summary", { class: "btn secondary small" }, "Manage"),
+    h("td", { class: "actions" }, !locked && h("details", {}, h("summary", { class: "btn secondary small" }, "Manage"),
       h("div", { class: "stack menu" },
         h("button", { class: "btn secondary small", type: "button", onclick: async () => {
           const role = u.role === "org_admin" ? "user" : "org_admin";
@@ -91,7 +94,19 @@ function check(name, label, help, checked) {
     h("span", {}, h("strong", {}, label), h("br"), h("span", { class: "small muted" }, help)));
 }
 
-async function settings(base, org) {
+// replication explains, and lets an admin choose, the backup copy.
+function replication(org, info) {
+  if (info.replicate_by_system) {
+    return h("p", { class: "small muted" }, "A system administrator requires a backup copy of every organization's files, so this organization's files are copied to the backup store.");
+  }
+  if (!info.backup_available && !org.replicate) {
+    return h("p", { class: "small muted" }, "Backup copies are not available yet: a system administrator needs to set up a backup store first.");
+  }
+  return check("replicate", "Keep a backup copy of our files",
+    "Every file is also stored on a separate backup server. If the main storage is down, files are read from the backup.", org.replicate);
+}
+
+async function settings(base, org, info) {
   return h("div", {},
     h("h1", {}, "Security policy"),
     h("section", { class: "card" },
@@ -101,8 +116,11 @@ async function settings(base, org) {
           "Everyone signing in with a password must use an authenticator app. People without one set it up at their next sign-in.", org.require_mfa),
         check("require_sso", "Require single sign-on",
           "Passwords stop working for everyone in this organization; they must sign in through your identity provider. Set up single sign-on first.", org.require_sso),
+        replication(org, info),
       ], "Save policy", async (data) => {
-        await patch(base, { name: data.name, require_mfa: data.require_mfa === "on", require_sso: data.require_sso === "on" });
+        const body = { name: data.name, require_mfa: data.require_mfa === "on", require_sso: data.require_sso === "on" };
+        if (!info.replicate_by_system && (info.backup_available || org.replicate)) body.replicate = data.replicate === "on";
+        Object.assign(org, (await patch(base, body)));
         toast("Policy saved.");
       })));
 }
