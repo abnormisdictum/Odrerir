@@ -55,13 +55,18 @@ export async function openTrack(fileID, listenerID) {
 }
 
 // wholeTrack decrypts a whole track into a Blob, for browsers that cannot
-// stream it through the service worker.
+// stream it through the service worker. Chunks are fetched a few at a time.
 export async function wholeTrack(t) {
   const base = `/api/v1/me/library/${t.id}`;
-  const parts = [];
-  for (let i = 0; i < t.count; i++) {
-    const final = i === t.count - 1;
-    parts.push(await open(t.key, chunkNonce(i, final), await getChunk(base, i), chunkAAD(t.org, t.id, i, final)));
-  }
+  const parts = new Array(t.count);
+  let next = 0;
+  const worker = async () => {
+    while (next < t.count) {
+      const i = next++;
+      const final = i === t.count - 1;
+      parts[i] = await open(t.key, chunkNonce(i, final), await getChunk(base, i), chunkAAD(t.org, t.id, i, final));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(16, t.count) }, worker));
   return new Blob(parts, { type: t.type });
 }

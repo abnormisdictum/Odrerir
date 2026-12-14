@@ -4,6 +4,7 @@ import { h, toast } from "../dom.js";
 import { post, put, del } from "../api.js";
 import { fmt } from "../money.js";
 import { icon } from "../icons.js";
+import { prepare } from "./player.js";
 
 // hue turns an id into a stable colour, so each track and person keeps
 // the same look without any images.
@@ -74,8 +75,11 @@ export function buyButton(l, label = `Buy · ${fmt(l.total, l.currency)}`) {
 const artistLink = (id, name) => id ? h("a", { class: "sub", href: `#/people/${id}` }, name) : h("span", { class: "sub" }, name);
 
 // playButton is the round play button on rows and cards.
-export function playButton(label, onclick) {
-  return h("button", { class: "icon-btn play-round", type: "button", "aria-label": label, title: label, onclick }, icon("play_arrow", 20, true));
+// Hovering or focusing it opens the track's key ahead of the click, so
+// playback starts at once.
+export function playButton(label, onclick, fileID) {
+  const warm = () => fileID && prepare(fileID).catch(() => {});
+  return h("button", { class: "icon-btn play-round", type: "button", "aria-label": label, title: label, onclick, onpointerenter: warm, onfocus: warm }, icon("play_arrow", 20, true));
 }
 
 // trackRow is one line of a track list. opts.play() plays it (owned and
@@ -83,7 +87,7 @@ export function playButton(label, onclick) {
 export function trackRow(n, t, opts = {}) {
   const row = h("li", { class: "track-row", "data-file": t.file_id },
     h("span", { class: "num" }, n),
-    opts.play ? playButton(`Play ${t.title}`, opts.play) : h("span", { class: "play-spacer" }),
+    opts.play ? playButton(`Play ${t.title}`, opts.play, t.file_id) : h("span", { class: "play-spacer" }),
     cover(t.file_id, "small"),
     h("div", { class: "track-text" }, h("span", { class: "title" }, t.title), artistLink(t.artist_id, t.artist_name)),
     h("div", { class: "track-action" }, opts.action));
@@ -94,7 +98,7 @@ export function trackRow(n, t, opts = {}) {
 // trackCard is a tile in a row of cards (home page).
 export function trackCard(t, opts = {}) {
   return h("div", { class: "tile" },
-    h("div", { class: "tile-art" }, cover(t.file_id, "large"), opts.play && playButton(`Play ${t.title}`, opts.play)),
+    h("div", { class: "tile-art" }, cover(t.file_id, "large"), opts.play && playButton(`Play ${t.title}`, opts.play, t.file_id)),
     h("p", { class: "title" }, t.title),
     artistLink(t.artist_id, t.artist_name),
     opts.action && h("div", { class: "tile-action" }, opts.action));

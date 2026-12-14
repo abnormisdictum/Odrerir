@@ -1,8 +1,12 @@
 // The player bar at the bottom of every page. It lives outside the page
 // area, so music keeps playing while the person moves around. It plays a
 // queue of tracks from the listener's library, streaming and decrypting
-// them through the service worker (or, where there is none, decrypting
-// each whole track first).
+// them chunk by chunk through the service worker (or, where there is
+// none, decrypting each track in the page first).
+//
+// To start without a noticeable delay, a track is prepared as soon as the
+// pointer reaches its play button: its key is opened and its first chunks
+// are fetched and decrypted before the click.
 import { h, fill, toast } from "../dom.js";
 import * as keys from "../crypto/keys.js";
 import { openTrack, wholeTrack } from "../crypto/tracks.js";
@@ -11,15 +15,18 @@ import { askUnlock } from "./unlock.js";
 import { icon } from "../icons.js";
 import { cover } from "./parts.js";
 
-const st = { me: null, queue: [], index: -1, track: null, blob: null, seeking: false };
+const st = { me: null, queue: [], index: -1, track: null, blob: null, seeking: false, loading: 0, blessed: false };
 const watchers = new Set();
+const opened = new Map(); // file id -> Promise of the opened track (its key), for this page only
 let audio, ui;
+
+const canListen = () => Boolean(st.me && (st.me.features || []).includes("listen"));
 
 // mount shows the player for people who may listen, and starts the worker.
 export function mount(me) {
   st.me = me;
   const root = document.getElementById("player");
-  if (!(me.features || []).includes("listen")) { stop(); root.hidden = true; return; }
+  if (!canListen()) { stop(); root.hidden = true; return; }
   root.hidden = false;
   document.body.classList.add("has-player");
   if (!ui) build(root);
@@ -28,9 +35,11 @@ export function mount(me) {
 
 // stop ends playback and forgets every key (on sign-out).
 export function stop() {
+  st.loading++;
   if (audio) { audio.pause(); audio.removeAttribute("src"); audio.load(); }
   releaseBlob();
   stream.forget();
+  opened.clear();
   Object.assign(st, { queue: [], index: -1, track: null });
   document.body.classList.remove("has-player");
   const root = document.getElementById("player");
@@ -38,21 +47,55 @@ export function stop() {
   if (ui) render();
 }
 
+// opening opens a track's key once per page.
+function opening(fileID) {
+  if (!opened.has(fileID)) {
+    const p = openTrack(fileID, st.me.user.id);
+    p.catch(() => opened.delete(fileID));
+    opened.set(fileID, p);
+  }
+  return opened.get(fileID);
+}
+
+// prepare gets a track ready to play at once: called when the pointer
+// reaches a play button, and for the next track in the queue.
+export async function prepare(fileID) {
+  if (!fileID || !canListen() || !keys.isUnlocked()) return;
+  try {
+    const t = await opening(fileID);
+    if (await stream.start()) {
+      await stream.offer(t);
+      stream.prefetch(t.id);
+    }
+  } catch { /* it is tried again on play */ }
+}
+
 // play plays items (library entries: file_id, title, artist_name, artist_id)
-// starting at index.
-export async function play(items, index = 0) {
+// starting at index. Call it straight from a click, so the browser lets
+// the player start sound.
+export function play(items, index = 0) {
+  bless();
   st.queue = items;
-  await load(index);
+  return load(index);
+}
+
+// bless lets the audio element play later, after the key is opened:
+// browsers allow sound only in answer to a click, so the first click
+// plays a moment of silence right away.
+function bless() {
+  if (st.blessed || !audio) return;
+  audio.src = SILENCE;
+  audio.play().then(() => { st.blessed = true; }).catch(() => {});
 }
 
 // toggle pauses or resumes; true if something is loaded.
 export function toggle() {
   if (!st.track) return false;
-  if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+  if (audio.paused) audio.play().catch((e) => toast(e.message)); else audio.pause();
   return true;
 }
 
-export const nowPlaying = () => ({ fileID: st.queue[st.index]?.file_id || null, playing: Boolean(audio && !audio.paused) });
+export const nowPlaying = () => ({ fileID: st.queue[st.index]?.file_id || null, playing: Boolean(audio && !audio.paused && st.track) });
 
 // watch calls fn whenever the track or play state changes, while el is in
 // the page.
@@ -67,32 +110,66 @@ const notify = () => watchers.forEach((w) => w());
 async function load(i) {
   const item = st.queue[i];
   if (!item) return;
+  const mine = ++st.loading; // a newer click wins over an older one still opening
+  const stale = () => mine !== st.loading;
   st.index = i;
   st.track = null;
   render(item, true);
   try {
-    if (!keys.isUnlocked() && !(await askUnlock())) { render(item); return; }
-    const t = await openTrack(item.file_id, st.me.user.id);
-    releaseBlob();
+    if (!keys.isUnlocked() && !(await askUnlock())) { if (!stale()) render(item); return; }
+    const t = await opening(item.file_id);
+    if (stale()) return;
+    let src;
     if (await stream.start()) {
-      audio.src = await stream.offer(t);
+      src = await stream.offer(t);
     } else {
-      st.blob = URL.createObjectURL(await wholeTrack(t));
-      audio.src = st.blob;
+      slowNotice();
+      src = URL.createObjectURL(await wholeTrack(t));
+      if (stale()) { URL.revokeObjectURL(src); return; }
     }
+    if (stale()) return;
+    releaseBlob();
+    if (src.startsWith("blob:")) st.blob = src;
     st.track = t;
+    audio.src = src;
     render(item);
     media(item);
     await audio.play();
+    st.blessed = true;
+    prepare(st.queue[i + 1]?.file_id);
   } catch (e) {
+    if (stale()) return;
     render(item);
-    if (e.name !== "AbortError") toast(e.message);
+    if (e.name === "NotAllowedError") toast("Press play to start.");
+    else if (e.name !== "AbortError") toast(e.message);
   }
+}
+
+// slowNotice says once why tracks wait to be decrypted whole: without
+// the worker there is no streaming. Browsers refuse workers from a server
+// whose certificate they do not trust.
+function slowNotice() {
+  if (st.noticed) return;
+  st.noticed = true;
+  toast(/certificate/i.test(stream.failure())
+    ? "This browser does not trust the server's certificate, so tracks are decrypted whole before they play. With a trusted certificate they start at once."
+    : "This browser cannot stream here, so tracks are decrypted whole before they play.");
 }
 
 function releaseBlob() {
   if (st.blob) { URL.revokeObjectURL(st.blob); st.blob = null; }
 }
+
+// SILENCE is a tenth of a second of silent WAV, made here (no request).
+const SILENCE = (() => {
+  const n = 800, b = new DataView(new ArrayBuffer(44 + n));
+  const w = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); b.setUint32(4, 36 + n, true); w(8, "WAVEfmt "); b.setUint32(16, 16, true);
+  b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 8000, true);
+  b.setUint16(32, 1, true); b.setUint16(34, 8, true); w(36, "data"); b.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([b.buffer], { type: "audio/wav" }));
+})();
 
 const next = () => { if (st.index + 1 < st.queue.length) load(st.index + 1); };
 const prev = () => {
@@ -120,13 +197,13 @@ function build(root) {
     title: h("a", { class: "np-title", href: "#/library" }),
     artist: h("a", { class: "np-artist" }),
     prev: btn("skip_previous", "Previous", prev),
-    play: btn("play_arrow", "Play", () => { if (!toggle() && st.queue.length) load(Math.max(st.index, 0)); }, "play-btn"),
+    play: btn("play_arrow", "Play", () => { if (!toggle() && st.queue.length) play(st.queue, Math.max(st.index, 0)); }, "play-btn"),
     next: btn("skip_next", "Next", next),
     pos: h("span", { class: "time" }, "0:00"),
     dur: h("span", { class: "time" }, "0:00"),
     seek: h("input", { type: "range", min: 0, max: 1000, value: 0, step: 1, "aria-label": "Position", class: "seek" }),
     vol: h("input", { type: "range", min: 0, max: 1, step: 0.01, "aria-label": "Volume", class: "volume" }),
-    mute: btn("volume_up", "Mute", () => { audio.muted = !audio.muted; fill(ui.mute, icon(audio.muted ? "volume_off" : "volume_up", 24, true)); }),
+    mute: btn("volume_up", "Mute", () => { audio.muted = !audio.muted; }),
   };
   let v = 0.8;
   try { v = Number(localStorage.getItem("odrerir.volume") ?? 0.8); } catch { /* storage blocked */ }
@@ -137,21 +214,26 @@ function build(root) {
   });
   ui.seek.addEventListener("input", () => { st.seeking = true; ui.pos.textContent = time((ui.seek.value / 1000) * audio.duration); });
   ui.seek.addEventListener("change", () => {
-    if (Number.isFinite(audio.duration)) audio.currentTime = (ui.seek.value / 1000) * audio.duration;
+    if (st.track && Number.isFinite(audio.duration)) audio.currentTime = (ui.seek.value / 1000) * audio.duration;
     st.seeking = false;
   });
-  audio.addEventListener("timeupdate", progress);
-  audio.addEventListener("durationchange", progress);
+  ui.seek.addEventListener("blur", () => { st.seeking = false; }); // a drag that never ended
+  for (const ev of ["timeupdate", "durationchange", "loadedmetadata", "seeked"]) audio.addEventListener(ev, progress);
   audio.addEventListener("play", () => { setPlayIcon(); notify(); });
   audio.addEventListener("pause", () => { setPlayIcon(); notify(); });
-  audio.addEventListener("ended", next);
+  audio.addEventListener("waiting", () => ui.play.classList.add("busy"));
+  audio.addEventListener("playing", () => ui.play.classList.remove("busy"));
+  audio.addEventListener("volumechange", showVolume);
+  audio.addEventListener("ended", () => { if (st.track) next(); }); // not the moment of silence
   audio.addEventListener("error", () => { if (st.track) toast("This track could not be played."); });
   if ("mediaSession" in navigator) {
     const ms = navigator.mediaSession;
-    ms.setActionHandler("play", () => audio.play());
-    ms.setActionHandler("pause", () => audio.pause());
-    ms.setActionHandler("nexttrack", next);
-    ms.setActionHandler("previoustrack", prev);
+    const set = (a, fn) => { try { ms.setActionHandler(a, fn); } catch { /* not offered here */ } };
+    set("play", () => toggle());
+    set("pause", () => audio.pause());
+    set("nexttrack", next);
+    set("previoustrack", prev);
+    set("seekto", (d) => { if (st.track && Number.isFinite(d.seekTime)) audio.currentTime = d.seekTime; });
   }
   fill(root, h("div", { class: "player", role: "region", "aria-label": "Player" },
     h("div", { class: "np" }, ui.cover, h("div", { class: "np-text" }, ui.title, ui.artist)),
@@ -160,7 +242,27 @@ function build(root) {
       h("div", { class: "seekbar" }, ui.pos, ui.seek, ui.dur)),
     h("div", { class: "vol" }, ui.mute, ui.vol),
     audio));
+  // Some devices (iPhone, iPad) keep the volume with their own buttons and
+  // ignore a page's volume; the slider is hidden there.
+  if (!volumeWorks()) ui.vol.hidden = true;
+  showVolume();
   render();
+}
+
+function volumeWorks() {
+  const was = audio.volume, probe = was === 0.5 ? 0.4 : 0.5;
+  audio.volume = probe;
+  const ok = Math.abs(audio.volume - probe) < 0.01;
+  audio.volume = was;
+  return ok;
+}
+
+function showVolume() {
+  const off = audio.muted || audio.volume === 0;
+  fill(ui.mute, icon(off ? "volume_off" : "volume_up", 24, true));
+  ui.mute.setAttribute("aria-label", audio.muted ? "Unmute" : "Mute");
+  ui.mute.title = audio.muted ? "Unmute" : "Mute";
+  if (document.activeElement !== ui.vol) ui.vol.value = audio.volume;
 }
 
 function setPlayIcon() {
@@ -171,6 +273,8 @@ function setPlayIcon() {
 }
 
 function progress() {
+  ui.seek.disabled = !st.track;
+  if (!st.track) { ui.pos.textContent = ui.dur.textContent = "0:00"; ui.seek.value = 0; return; }
   if (st.seeking) return;
   const d = audio.duration;
   ui.pos.textContent = time(audio.currentTime);
