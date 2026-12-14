@@ -39,7 +39,8 @@ func filePrefix(f *store.File) string {
 // isChunkPath reports whether a request moves file chunks; those have
 // a much higher per-address limit, since one upload is many requests.
 func isChunkPath(p string) bool {
-	return (strings.HasPrefix(p, "/api/v1/me/files/") || strings.HasPrefix(p, "/api/v1/reviews/")) && strings.Contains(p, "/chunks/")
+	return (strings.HasPrefix(p, "/api/v1/me/files/") || strings.HasPrefix(p, "/api/v1/reviews/") ||
+		strings.HasPrefix(p, "/api/v1/me/library/")) && strings.Contains(p, "/chunks/")
 }
 
 type keysInput struct {
@@ -99,6 +100,7 @@ func (a *API) createKeys(w http.ResponseWriter, r *http.Request, c *store.Contex
 		return
 	}
 	a.audit(r, c.User.OrgID, &c.User.ID, "keys.created", "")
+	a.grantWaiting(r.Context(), c.User.ID, "") // purchases made before the key existed
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

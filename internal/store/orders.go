@@ -86,7 +86,7 @@ func (s *Store) CreateOrder(ctx context.Context, o Order) (*Order, error) {
 	return scanOrder(s.db.Write.QueryRow(ctx, `INSERT INTO orders (org_id, listener_id, listener_name, artist_id, artist_name, file_id,
 		title, currency, price, fee, total, fee_rule, account_id, provider, live)
 		VALUES ($1, $2, (SELECT coalesce(nullif(name, ''), email) FROM users WHERE id=$2), $3,
-			(SELECT coalesce(nullif(name, ''), email) FROM users WHERE id=$3), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			(SELECT coalesce(nullif(name, ''), 'Unnamed artist') FROM users WHERE id=$3), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		RETURNING `+orderCols, o.OrgID, o.ListenerID, o.ArtistID, o.FileID, o.Title, o.Currency, o.Price, o.Fee, o.Total,
 		o.FeeRule, o.AccountID, o.Provider, o.Live))
 }
@@ -233,29 +233,5 @@ func (s *Store) FinishRefund(ctx context.Context, id, by string) error {
 		}
 		_, err = tx.Exec(ctx, "DELETE FROM library WHERE order_id=$1", id)
 		return err
-	})
-}
-
-// LibraryItem is a track a listener bought.
-type LibraryItem struct {
-	FileID     string    `json:"file_id"`
-	OrderID    string    `json:"order_id"`
-	Title      string    `json:"title"`
-	ArtistName string    `json:"artist_name"`
-	KeyState   string    `json:"key_state"`
-	Live       bool      `json:"live"`
-	GrantedAt  time.Time `json:"granted_at"`
-}
-
-// Library lists what a listener has bought, newest first.
-func (s *Store) Library(ctx context.Context, listenerID string) ([]LibraryItem, error) {
-	rows, err := s.db.Write.Query(ctx, `SELECT l.file_id, l.order_id, o.title, o.artist_name, l.key_state, o.live, l.granted_at
-		FROM library l JOIN orders o ON o.id=l.order_id WHERE l.listener_id=$1 ORDER BY l.granted_at DESC`, listenerID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (LibraryItem, error) {
-		var i LibraryItem
-		return i, r.Scan(&i.FileID, &i.OrderID, &i.Title, &i.ArtistName, &i.KeyState, &i.Live, &i.GrantedAt)
 	})
 }

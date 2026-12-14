@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/abnormisdictum/odrerir/internal/keyservice"
+	"github.com/abnormisdictum/odrerir/internal/billing"
 	"github.com/abnormisdictum/odrerir/internal/payments"
 	"github.com/abnormisdictum/odrerir/internal/store"
 )
@@ -31,27 +31,34 @@ type listingView struct {
 }
 
 func (a *API) storeListings(w http.ResponseWriter, r *http.Request, c *store.Context) {
-	org := *c.User.OrgID
-	s, err := a.billingOf(r, org)
+	out, s, err := a.listingViews(r, c, store.ListingFilter{OrgID: *c.User.OrgID})
 	if err != nil {
 		internal(w, r, err)
 		return
 	}
-	list, err := a.store.StoreListings(r.Context(), org)
+	writeJSON(w, http.StatusOK, map[string]any{"listings": out, "currency": s.Currency, "open": s.Currency != ""})
+}
+
+// listingViews lists tracks that can be bought now, with what the caller
+// would pay and whether they own them already.
+func (a *API) listingViews(r *http.Request, c *store.Context, f store.ListingFilter) ([]listingView, billing.Settings, error) {
+	out := []listingView{}
+	s, err := a.billingOf(r, f.OrgID)
 	if err != nil {
-		internal(w, r, err)
-		return
+		return out, s, err
+	}
+	list, err := a.store.StoreListings(r.Context(), f)
+	if err != nil {
+		return out, s, err
 	}
 	lib, err := a.store.Library(r.Context(), c.User.ID)
 	if err != nil {
-		internal(w, r, err)
-		return
+		return out, s, err
 	}
 	owned := map[string]bool{}
 	for _, it := range lib {
 		owned[it.FileID] = true
 	}
-	out := []listingView{}
 	for _, l := range list {
 		q, err := s.Quote(l.Price, l.Currency)
 		if err != nil {
@@ -63,7 +70,7 @@ func (a *API) storeListings(w http.ResponseWriter, r *http.Request, c *store.Con
 		}
 		out = append(out, listingView{Listing: l, Fee: q.Fee, Total: q.Total, Owned: owned[l.FileID], Test: !acct.Live})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"listings": out, "currency": s.Currency, "open": s.Currency != ""})
+	return out, s, nil
 }
 
 // buy starts a purchase and returns the provider's checkout address.
@@ -171,10 +178,7 @@ func (a *API) confirm(ctx context.Context, o *store.Order) error {
 			return err
 		}
 		a.auditBg(ctx, o.OrgID, "order.paid", o.ID)
-		g := keyservice.Grant{OrgID: o.OrgID, FileID: o.FileID, ListenerID: o.ListenerID, OrderID: o.ID}
-		if err := a.keys.Grant(ctx, g); err != nil && !errors.Is(err, keyservice.ErrNotConfigured) {
-			slog.Error("track key grant failed; it stays waiting", "order", o.ID, "err", err)
-		}
+		a.grantWaiting(ctx, o.ListenerID, o.FileID)
 	}
 	return nil
 }
@@ -308,6 +312,7 @@ func (a *API) CheckPayments(ctx context.Context, every time.Duration) {
 			return
 		case <-t.C:
 		}
+		a.grantWaiting(ctx, "", "")
 		if err := a.store.ExpireOrders(ctx); err != nil {
 			slog.Warn("expire orders", "err", err)
 		}

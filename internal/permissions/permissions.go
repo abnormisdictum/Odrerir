@@ -47,7 +47,7 @@ var Features = []Feature{
 	{Upload, "Upload music", "Upload files into their own encrypted folder. They then go through the upload workflow."},
 	{RunsView, "See workflow runs", "See every upload's workflow run in this organization, with each step's result and reason."},
 	{RunsRerun, "Rerun workflows", "Rerun a failed or returned workflow run, after its problem is fixed."},
-	{Listen, "Listen to published music", "Takes effect when playback is built."},
+	{Listen, "Listen to published music", "Play the tracks they bought, streamed and decrypted on their own device."},
 	{Buy, "Buy music", "Buy tracks in the store. They pay on their payment provider's own page."},
 	{Sell, "Sell music", "Connect their own payment provider account and put their published tracks on sale."},
 	{Books, "Sales and books", "See every sale and the books, record platform fees artists paid, and refund sales."},

@@ -36,7 +36,7 @@ An artist's settings are sealed with the server key (AES-256-GCM, bound to the a
 3. The order is confirmed when the listener comes back (`/pay/return/{order}`), when the provider sends a notification (`/api/v1/pay/notify/{account}`), and every minute in the background, in case neither happens.
 4. **Nothing the browser or a notification says is trusted.** Confirming means the server asks the provider itself, over TLS, and checks that the amount, the currency and live/test mode match the order. A mismatch, or a second payment for a track the listener already owns, marks the order **Needs attention** for a person to refund; it is never booked.
 5. Once paid, in one database transaction: the order is marked paid, the sale is booked, and the track goes into the listener's **library**. The database allows one paid order per listener and track.
-6. The track key: the [security design](security-and-delivery.md) (7.2) has the HSM/KMS unwrap the track key and wrap it again to the listener's public key. No HSM/KMS is chosen yet, so library entries are made with their key **waiting**, and `internal/keyservice` is where the key service plugs in.
+6. The track key: the key service unwraps the track key and wraps it again to the listener's public key (the [security design](security-and-delivery.md), 7.2). For now this is a software key service with one key per organization; see [listening](listening.md).
 
 Checkouts left unpaid for two days end as "Not paid".
 
@@ -102,5 +102,5 @@ A future step could sign each ledger head with the organization's ML-DSA key, so
 - **Automatic fee collection.** Platform fees are owed by artists and recorded by hand when paid. Providers with marketplace features (Stripe Connect, PayPal partner fees, Mollie Connect) could take the fee out at checkout instead.
 - **Partial refunds, discounts, bundles and subscriptions.**
 - **Several currencies per store**, and exchange rates.
-- **The key service** (HSM/KMS) that wraps track keys to buyers.
+- **An HSM or KMS** for the key service that wraps track keys to buyers (a software key service does it for now; see [listening](listening.md)).
 - **Provider fees** are not booked: the artist's provider deducts them from the artist's share.

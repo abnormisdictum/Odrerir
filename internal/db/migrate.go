@@ -95,6 +95,8 @@ func ensureAppRole(ctx context.Context, conn *pgx.Conn, password string) error {
 		"REVOKE UPDATE, DELETE ON audit_log FROM " + AppRole,
 		// So are the books (the database refuses it to anyone else too).
 		"REVOKE UPDATE, DELETE ON journal_entries, journal_lines FROM " + AppRole,
+		// Service keys are never replaced: track keys are wrapped to them.
+		"REVOKE UPDATE, DELETE ON org_service_keys FROM " + AppRole,
 		"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO " + AppRole,
 	}
 	for _, s := range stmts {
