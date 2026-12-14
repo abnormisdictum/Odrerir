@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/abnormisdictum/odrerir/internal/backup"
+	"github.com/abnormisdictum/odrerir/internal/permissions"
 	"github.com/abnormisdictum/odrerir/internal/settings"
 	"github.com/abnormisdictum/odrerir/internal/store"
 )
@@ -45,6 +47,9 @@ func (a *API) orgBackup(r *http.Request, o store.Org, sec *backup.Secrets) (back
 		return out, err
 	} else if v > 0 {
 		out.Workflow = &g
+	}
+	if err := a.groupsBackup(r, o.ID, &out); err != nil {
+		return out, err
 	}
 	p, err := a.store.SSOProviderFor(r.Context(), o.ID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -139,6 +144,75 @@ func (a *API) exportOrg(w http.ResponseWriter, r *http.Request, c *store.Context
 	sendBackup(w, org.Slug+"-settings", data)
 }
 
+// groupsBackup adds an organization's own groups and its permissions, with
+// own groups named by name, since their ids differ on another server.
+func (a *API) groupsBackup(r *http.Request, orgID string, out *backup.Organization) error {
+	groups, err := a.store.ListGroups(r.Context(), orgID)
+	if err != nil {
+		return err
+	}
+	byID := map[string]string{}
+	for _, g := range groups {
+		out.Groups = append(out.Groups, backup.Group{Name: g.Name, Description: g.Description})
+		byID[g.ID] = g.Name
+	}
+	data, err := a.store.OrgGrants(r.Context(), orgID)
+	if err != nil || data == nil {
+		return err
+	}
+	g, err := permissions.Parse(data)
+	if err != nil {
+		return err
+	}
+	out.Permissions = g.Rekey(func(k string) (string, bool) {
+		if id := permissions.OwnGroupID(k); id != "" {
+			name, ok := byID[id]
+			return backupGroupPrefix + name, ok
+		}
+		return k, true
+	})
+	return nil
+}
+
+const backupGroupPrefix = "group:"
+
+// restoreGroups creates the backup's own groups that are missing, and
+// returns its permissions with own groups named by id again.
+func (a *API) restoreGroups(r *http.Request, orgID string, b backup.Organization) (permissions.Grants, error) {
+	have, err := a.store.ListGroups(r.Context(), orgID)
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]string{}
+	for _, g := range have {
+		ids[g.Name] = g.ID
+	}
+	for _, bg := range b.Groups {
+		if _, ok := ids[bg.Name]; ok {
+			continue
+		}
+		in := groupInput{Name: bg.Name, Description: bg.Description}
+		if err := in.clean(); err != nil {
+			return nil, err
+		}
+		g, err := a.store.CreateGroup(r.Context(), orgID, in.Name, in.Description)
+		if err != nil {
+			return nil, err
+		}
+		ids[g.Name] = g.ID
+	}
+	if b.Permissions == nil {
+		return nil, nil
+	}
+	return b.Permissions.Rekey(func(k string) (string, bool) {
+		if name, ok := strings.CutPrefix(k, backupGroupPrefix); ok {
+			id, found := ids[name]
+			return permissions.GroupKey(id), found
+		}
+		return k, true
+	}), nil
+}
+
 // restoreOrg applies one organization's settings from a backup: single
 // sign-on first, so a policy that requires it can be applied.
 func (a *API) restoreOrg(r *http.Request, c *store.Context, org *store.Org, b backup.Organization, sec *backup.Secrets) error {
@@ -151,6 +225,15 @@ func (a *API) restoreOrg(r *http.Request, c *store.Context, org *store.Org, b ba
 	if err := a.saveOrgPolicy(r, c, org, orgPolicy{Name: &b.Name, RequireMFA: &b.RequireMFA, RequireSSO: &b.RequireSSO, Replicate: &b.Replicate}); err != nil {
 		return err
 	}
+	grants, err := a.restoreGroups(r, org.ID, b)
+	if err != nil {
+		return err
+	}
+	if grants != nil {
+		if err := a.savePermissions(r, c, org.ID, grants); err != nil {
+			return err
+		}
+	}
 	if b.Workflow == nil {
 		return nil
 	}
@@ -160,7 +243,7 @@ func (a *API) restoreOrg(r *http.Request, c *store.Context, org *store.Org, b ba
 			return nil // unchanged: no new version
 		}
 	}
-	_, err := a.saveWorkflow(r, c, org.ID, data, nil)
+	_, err = a.saveWorkflow(r, c, org.ID, data, nil)
 	return err
 }
 

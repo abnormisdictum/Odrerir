@@ -18,7 +18,7 @@ import (
 
 // Node types.
 const (
-	Upload   = "upload"   // start: who may upload, which formats, how big
+	Upload   = "upload"   // start: which formats, how big (who may upload is a permission)
 	Encrypt  = "encrypt"  // split into chunks and encrypt in the browser
 	Store    = "store"    // keep the encrypted chunks
 	Review   = "review"   // people with a role approve or reject
@@ -74,7 +74,6 @@ type Node struct {
 	X     float64 `json:"x" yaml:"x"`
 	Y     float64 `json:"y" yaml:"y"`
 
-	Roles     []string `json:"roles,omitempty" yaml:"roles,omitempty"`           // upload: who may upload
 	Formats   []string `json:"formats,omitempty" yaml:"formats,omitempty"`       // upload: allowed formats; empty = any
 	MaxMB     int      `json:"max_mb,omitempty" yaml:"max_mb,omitempty"`         // upload: largest file
 	ChunkKB   int      `json:"chunk_kb,omitempty" yaml:"chunk_kb,omitempty"`     // encrypt
@@ -101,7 +100,7 @@ type Graph struct {
 func Default() Graph {
 	return Graph{
 		Nodes: []Node{
-			{ID: "upload", Type: Upload, X: 40, Y: 120, Roles: []string{RoleArtist}, MaxMB: 4096},
+			{ID: "upload", Type: Upload, X: 40, Y: 120, MaxMB: 4096},
 			{ID: "encrypt", Type: Encrypt, X: 272, Y: 120, ChunkKB: 64},
 			{ID: "store", Type: Store, X: 504, Y: 120, KeepHours: 24},
 			{ID: "edit", Type: Review, Label: "Editor review", X: 736, Y: 120, Role: RoleEditor, Approvals: 1},
@@ -186,9 +185,6 @@ func (n *Node) validate() error {
 	}
 	switch n.Type {
 	case Upload:
-		if len(n.Roles) == 0 || !allValid(n.Roles, ValidRole) {
-			return errors.New("Choose who may upload.")
-		}
 		if !allValid(n.Formats, func(f string) bool { return slices.Contains(Formats, f) }) {
 			return errors.New("Unknown file format.")
 		}

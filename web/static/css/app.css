@@ -249,7 +249,8 @@ td details[open] .menu { position: absolute; right: var(--space-4); background: 
 td.actions { position: relative; }
 td details > summary { list-style: none; display: inline-flex; }
 td details > summary::-webkit-details-marker { display: none; }
-.menu .btn { width: 100%; }
+.menu { white-space: normal; }
+.menu .btn { width: 100%; display: flex; justify-content: center; }
 .menu > * + * { margin-top: var(--space-2); }
 
 /* Guided setup */
@@ -391,3 +392,55 @@ main:has(.wf-page) { max-width: none; min-width: 0; }
 .wf-zoom-label { min-width: 40px; text-align: center; }
 .wf-inspector h2, .wf-inspector .wf-panel-head { padding-right: 36px; }
 .roles-field.stack > * + * { margin-top: var(--space-2); }
+
+/* Workflow run traces */
+.timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.tl-step { display: grid; grid-template-columns: 28px 1fr; gap: var(--space-3); position: relative; padding-bottom: var(--space-4); }
+.tl-step:not(:last-child)::before { content: ""; position: absolute; left: 13px; top: 28px; bottom: 0; width: 2px; background: var(--line); }
+.tl-dot {
+  width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700;
+  border: 2px solid var(--line); background: var(--surface-raised); color: var(--ink-muted);
+}
+.tl-step.s-passed .tl-dot { border-color: var(--ok); color: var(--ok); }
+.tl-step.s-failed .tl-dot { border-color: var(--danger); color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface-raised)); }
+.tl-step.s-waiting .tl-dot, .tl-step.s-running .tl-dot { border-color: var(--accent); color: var(--accent); }
+.tl-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.tl-head .wf-icon { width: 16px; height: 16px; }
+.tl-status { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); }
+.tl-status.s-passed { color: var(--ok); }
+.tl-status.s-failed { color: var(--danger); }
+.tl-status.s-waiting, .tl-status.s-running { color: var(--accent); }
+.tl-reason { margin: 4px 0 2px; font-size: 14px; }
+.tl-step.s-failed .tl-reason { color: var(--danger); }
+.tl-body .small.muted { margin: 0; }
+.run > summary { list-style: none; }
+.run > summary::-webkit-details-marker { display: none; }
+.run-sum { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; cursor: pointer; }
+.run-sum::after { content: "▾"; margin-left: auto; color: var(--ink-muted); }
+.run[open] > .run-sum { margin-bottom: var(--space-4); }
+.run[open] > .run-sum::after { content: "▴"; }
+.run-at { color: var(--ink-muted); }
+.history-row td { background: var(--surface); padding: var(--space-4); }
+.perm-table td, .perm-table th { vertical-align: middle; }
+.perm-table .center-col { text-align: center; width: 96px; }
+.perm-table th.center-col { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--ink); }
+.perm-table .count { font-weight: 400; }
+.perm { width: 20px; height: 20px; accent-color: var(--accent); cursor: pointer; }
+
+/* Permissions: allow / deny / no say per group, own groups, access lines */
+.table-scroll { overflow-x: auto; }
+ul.plain { list-style: none; padding: 0; margin: 0; }
+.group-row { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.group-row:last-child { border-bottom: 0; }
+.perm-table .center-col { width: 120px; }
+.perm-choice { width: 100%; min-width: 92px; padding: 4px 6px; border-radius: 8px; font-weight: 600; }
+.perm-choice.none { opacity: 0.75; }
+.perm-choice.allow { color: var(--ok); border-color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.perm-choice.deny { color: var(--danger); border-color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.chips.groups .chip { border-style: dashed; }
+.access-row > td { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.access-list li { padding: 6px 0; }
+.access-list .yes { color: var(--ok); font-weight: 600; }
+.access-list .no { color: var(--danger); font-weight: 600; }
+.access-why { margin: 2px 0 0 0; padding-left: 10px; border-left: 3px solid var(--danger); }
+.stack-sm { display: flex; flex-direction: column; gap: 6px; }

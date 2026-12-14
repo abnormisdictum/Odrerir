@@ -43,8 +43,9 @@ type Context struct {
 	OrgRequireMFA bool
 	OrgRequireSSO bool
 	SysRequireMFA bool
-	OrgSetupDone  bool // the organization's guided setup is finished
-	SysSetupDone  bool // the platform's guided setup is finished
+	OrgSetupDone  bool   // the organization's guided setup is finished
+	SysSetupDone  bool   // the platform's guided setup is finished
+	OrgGrants     []byte // which groups may use which features (JSON); nil means the defaults
 }
 
 func lifetime(stage string) time.Duration {
@@ -71,7 +72,8 @@ func (s *Store) SessionContext(ctx context.Context, tok string) (*Context, error
 		u.id, u.org_id, coalesce(u.role, ''), u.is_sysadmin, u.email, u.name, u.theme, u.accent, u.disabled,
 		u.password_hash IS NOT NULL, u.totp_secret_enc IS NOT NULL, u.sso_subject IS NOT NULL, u.created_at, u.setup_done,
 		coalesce((SELECT array_agg(ur.role ORDER BY ur.role) FROM user_roles ur WHERE ur.user_id=u.id), '{}'),
-		coalesce(o.name, ''), coalesce(o.disabled, false), coalesce(o.require_mfa, false), coalesce(o.require_sso, false), coalesce(o.setup_done, true),
+		coalesce((SELECT array_agg(gm.group_id::text ORDER BY gm.group_id) FROM group_members gm WHERE gm.user_id=u.id), '{}'),
+		coalesce(o.name, ''), coalesce(o.disabled, false), coalesce(o.require_mfa, false), coalesce(o.require_sso, false), coalesce(o.setup_done, true), o.permissions,
 		st.require_mfa, st.setup_done
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
@@ -82,8 +84,8 @@ func (s *Store) SessionContext(ctx context.Context, tok string) (*Context, error
 		&c.Session.ID, &c.Session.UserID, &c.Session.Stage, &c.Session.ViaSSO, &c.Session.CreatedAt, &c.Session.LastSeenAt,
 		&c.Session.IP, &c.Session.UserAgent,
 		&u.ID, &u.OrgID, &u.Role, &u.Sysadmin, &u.Email, &u.Name, &u.Theme, &u.Accent, &u.Disabled,
-		&u.HasPassword, &u.HasMFA, &u.HasSSO, &u.CreatedAt, &u.SetupDone, &u.Roles,
-		&c.OrgName, &c.OrgDisabled, &c.OrgRequireMFA, &c.OrgRequireSSO, &c.OrgSetupDone, &c.SysRequireMFA, &c.SysSetupDone)
+		&u.HasPassword, &u.HasMFA, &u.HasSSO, &u.CreatedAt, &u.SetupDone, &u.Roles, &u.Groups,
+		&c.OrgName, &c.OrgDisabled, &c.OrgRequireMFA, &c.OrgRequireSSO, &c.OrgSetupDone, &c.OrgGrants, &c.SysRequireMFA, &c.SysSetupDone)
 	if err != nil {
 		return nil, mapErr(err)
 	}

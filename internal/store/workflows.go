@@ -91,15 +91,6 @@ func (s *Store) MembersOf(ctx context.Context, orgID string, ids []string) (int,
 	return n, err
 }
 
-// Review is one person's decision on a file at a step.
-type Review struct {
-	Stage     string    `json:"stage"`
-	Reviewer  string    `json:"reviewer"`
-	Decision  string    `json:"decision"`
-	Note      string    `json:"note"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
 // AddReview records a decision; ErrConflict if this person already
 // decided at this step.
 func (s *Store) AddReview(ctx context.Context, fileID, stage, reviewerID, decision, note string) error {
@@ -114,34 +105,6 @@ func (s *Store) Approvals(ctx context.Context, fileID, stage string) (int, error
 	err := s.db.Write.QueryRow(ctx, "SELECT count(*) FROM file_reviews WHERE file_id=$1 AND stage=$2 AND decision='approved'",
 		fileID, stage).Scan(&n)
 	return n, err
-}
-
-// MoveFile moves a file from one step to the next, only if it is still at
-// the first (so two decisions at once move it once). outcome is set when
-// the next step is an ending.
-func (s *Store) MoveFile(ctx context.Context, fileID, from, to string, outcome *string) (bool, error) {
-	tag, err := s.db.Write.Exec(ctx, "UPDATE files SET stage=$3, outcome=$4 WHERE id=$1 AND stage=$2 AND outcome IS NULL",
-		fileID, from, to, outcome)
-	return tag.RowsAffected() == 1, err
-}
-
-// ReviewsOf lists the decisions on a file, oldest first.
-func (s *Store) ReviewsOf(ctx context.Context, fileID string) ([]Review, error) {
-	rows, err := s.db.Read.Query(ctx, `SELECT r.stage, coalesce(nullif(u.name, ''), u.email), r.decision, r.note, r.created_at
-		FROM file_reviews r JOIN users u ON u.id = r.reviewer_id WHERE r.file_id=$1 ORDER BY r.created_at`, fileID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Review{}
-	for rows.Next() {
-		var r Review
-		if err := rows.Scan(&r.Stage, &r.Reviewer, &r.Decision, &r.Note, &r.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }
 
 // waitingFor selects files that wait at a review step done by one of the

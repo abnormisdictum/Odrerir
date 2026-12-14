@@ -132,7 +132,8 @@ export async function upload(file, onProgress = () => {}) {
     });
     return f.id;
   } catch (e) {
-    try { await del(`/me/files/${f.id}`); } catch { /* cleaned up later by the server */ }
+    // Say why in the workflow run's trace; the server cleans up later if this fails too.
+    try { await del(`/me/files/${f.id}?reason=${encodeURIComponent(String(e.message).slice(0, 300))}`); } catch { /* see above */ }
     throw e;
   }
 }

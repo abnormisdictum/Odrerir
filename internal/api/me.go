@@ -16,6 +16,7 @@ func (a *API) getMe(w http.ResponseWriter, r *http.Request, c *store.Context) {
 		"stage":        c.Session.Stage,
 		"mfa_required": auth.MFARequired(c),
 		"via_sso":      c.Session.ViaSSO,
+		"features":     features(c), // what the caller may use in their organization
 		// Which guided setups this person still has to go through.
 		"setup": map[string]bool{
 			"user":   !c.User.SetupDone,

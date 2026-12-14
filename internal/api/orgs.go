@@ -164,6 +164,7 @@ func (a *API) patchUser(w http.ResponseWriter, r *http.Request, c *store.Context
 	var in struct {
 		Role     *string
 		Roles    *[]string
+		Groups   *[]string
 		Disabled *bool
 	}
 	if !decode(w, r, &in) {
@@ -197,6 +198,10 @@ func (a *API) patchUser(w http.ResponseWriter, r *http.Request, c *store.Context
 		fail(w, http.StatusBadRequest, "Unknown role.")
 		return
 	}
+	if in.Groups != nil && !a.validGroupIDs(r, orgID, *in.Groups) {
+		fail(w, http.StatusBadRequest, "Unknown group.")
+		return
+	}
 	if err := a.store.UpdateUser(r.Context(), orgID, id, u.Role, u.Disabled); err != nil {
 		internal(w, r, err)
 		return
@@ -207,6 +212,13 @@ func (a *API) patchUser(w http.ResponseWriter, r *http.Request, c *store.Context
 			return
 		}
 		u.Roles = slices.Sorted(slices.Values(*in.Roles))
+	}
+	if in.Groups != nil {
+		if err := a.store.SetGroups(r.Context(), id, *in.Groups); err != nil {
+			internal(w, r, err)
+			return
+		}
+		u.Groups = slices.Sorted(slices.Values(*in.Groups))
 	}
 	if u.Disabled {
 		a.store.DeleteUserSessions(r.Context(), id, "")

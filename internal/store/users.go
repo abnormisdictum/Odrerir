@@ -18,8 +18,9 @@ const (
 type User struct {
 	ID            string     `json:"id"`
 	OrgID         *string    `json:"org_id"`
-	Role          string     `json:"role"`  // role in the organization; "" if none
-	Roles         []string   `json:"roles"` // artist, editor, moderator, listener, bot
+	Role          string     `json:"role"`   // role in the organization; "" if none
+	Roles         []string   `json:"roles"`  // artist, editor, moderator, listener, bot
+	Groups        []string   `json:"groups"` // ids of the organization's own groups they are in
 	Sysadmin      bool       `json:"sysadmin"`
 	Email         string     `json:"email"`
 	Name          string     `json:"name"`
@@ -41,12 +42,13 @@ type User struct {
 const userCols = `id, org_id, coalesce(role, ''), is_sysadmin, email, name, theme, accent, disabled,
 	coalesce(password_hash, ''), totp_secret_enc, totp_pending_enc, totp_last_step,
 	sso_subject IS NOT NULL, locked_until, created_at, setup_done,
-	coalesce((SELECT array_agg(ur.role ORDER BY ur.role) FROM user_roles ur WHERE ur.user_id=users.id), '{}')`
+	coalesce((SELECT array_agg(ur.role ORDER BY ur.role) FROM user_roles ur WHERE ur.user_id=users.id), '{}'),
+	coalesce((SELECT array_agg(gm.group_id::text ORDER BY gm.group_id) FROM group_members gm WHERE gm.user_id=users.id), '{}')`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
 	err := row.Scan(&u.ID, &u.OrgID, &u.Role, &u.Sysadmin, &u.Email, &u.Name, &u.Theme, &u.Accent, &u.Disabled,
-		&u.PasswordHash, &u.TOTPSecretEnc, &u.TOTPPending, &u.TOTPLastStep, &u.HasSSO, &u.LockedUntil, &u.CreatedAt, &u.SetupDone, &u.Roles)
+		&u.PasswordHash, &u.TOTPSecretEnc, &u.TOTPPending, &u.TOTPLastStep, &u.HasSSO, &u.LockedUntil, &u.CreatedAt, &u.SetupDone, &u.Roles, &u.Groups)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -142,8 +144,12 @@ func (s *Store) SetMembership(ctx context.Context, id string, orgID *string, rol
 	if orgID != nil {
 		r = &role
 	}
-	// Roles belong to one organization: moving to another starts without any.
+	// Roles and groups belong to one organization: moving to another starts without any.
 	if _, err := s.db.Write.Exec(ctx, `DELETE FROM user_roles WHERE user_id=$1
+		AND (SELECT org_id FROM users WHERE id=$1) IS DISTINCT FROM $2::uuid`, id, orgID); err != nil {
+		return err
+	}
+	if _, err := s.db.Write.Exec(ctx, `DELETE FROM group_members WHERE user_id=$1
 		AND (SELECT org_id FROM users WHERE id=$1) IS DISTINCT FROM $2::uuid`, id, orgID); err != nil {
 		return err
 	}

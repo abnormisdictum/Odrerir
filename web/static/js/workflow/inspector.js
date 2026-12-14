@@ -71,8 +71,7 @@ function settings(ed, n, set) {
   const o = ed.options;
   switch (n.type) {
     case "upload": return [
-      group("Who may upload", o.roles.filter((r) => r !== "bot").map((r) => toggle(ROLE_PLURAL[r], (n.roles || []).includes(r), (on) =>
-        set("roles", on ? [...(n.roles || []), r] : n.roles.filter((x) => x !== r))))),
+      group("Who may upload", [h("p", { class: "small" }, "Set on the ", h("a", { href: `#/orgs/${ed.orgID}/permissions` }, "Permissions"), " page, under “Upload music”.")]),
       group("Accepted formats", [
         toggle("Any format", !n.formats?.length, (on) => set("formats", on ? undefined : ["wav", "flac"])),
         n.formats?.length && h("div", { class: "wf-formats" }, o.formats.map((f) => toggle(f.toUpperCase(), n.formats.includes(f), (on) => {

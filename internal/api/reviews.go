@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -160,25 +161,56 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request, c *store.Context) {
 		return
 	}
 	a.audit(r, &f.OrgID, &c.User.ID, "file.review."+in.Decision, f.ID+" at "+step.ID)
-	if err := a.advance(r, f, g, step, in.Decision); err != nil {
+	if err := a.advance(r, f, g, step, in.Decision, in.Note, c); err != nil {
 		internal(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// advance moves a file past a review step once it is settled.
-func (a *API) advance(r *http.Request, f *store.File, g workflow.Graph, step *workflow.Node, decision string) error {
+// advance records a decision in the run and moves the file on once the
+// step is settled: at once on a rejection, or when enough people approved.
+// Closing the open step is the gate, so two decisions at once move it once.
+func (a *API) advance(r *http.Request, f *store.File, g workflow.Graph, step *workflow.Node, decision, note string, c *store.Context) error {
+	ctx := r.Context()
+	run, err := a.store.LatestRun(ctx, f.ID)
+	if err != nil {
+		return err
+	}
+	who := c.User.Name
+	if who == "" {
+		who = c.User.Email
+	}
+	if note != "" {
+		note = ": " + note
+	}
+	port := decision
 	if decision == workflow.Approved {
-		n, err := a.store.Approvals(r.Context(), f.ID, step.ID)
-		if err != nil || n < step.Approvals {
+		n, err := a.store.Approvals(ctx, f.ID, step.ID)
+		if err != nil {
 			return err
 		}
+		if n < step.Approvals {
+			a.endStep(ctx, run, step.ID, store.StepWaiting, fmt.Sprintf("%d of %d approvals so far. Last approved by %s%s", n, step.Approvals, who, note), &c.User.ID)
+			return nil
+		}
+		if !a.endStep(ctx, run, step.ID, store.StepPassed, fmt.Sprintf("Approved (%d of %d). Last approval by %s%s", n, step.Approvals, who, note), &c.User.ID) {
+			return nil
+		}
+	} else if !a.endStep(ctx, run, step.ID, store.StepFailed, "Rejected by "+who+note, &c.User.ID) {
+		return nil
 	}
-	next := g.Decide(step.ID, decision)
-	moved, err := a.store.MoveFile(r.Context(), f.ID, step.ID, next.ID, outcomeOf(next))
-	if err == nil && moved {
-		a.audit(r, &f.OrgID, nil, "file.moved", f.ID+" to "+next.ID)
+	a.enter(ctx, run, f.ID, *f.WorkflowVersion, g, targetOf(g, step, port))
+	a.audit(r, &f.OrgID, nil, "file.moved", f.ID+" from "+step.ID)
+	return nil
+}
+
+// targetOf is where a step's exit leads.
+func targetOf(g workflow.Graph, n *workflow.Node, port string) *workflow.Node {
+	for _, e := range g.Edges {
+		if e.From == n.ID && e.Port == port {
+			return g.Node(e.To)
+		}
 	}
-	return err
+	return nil
 }
