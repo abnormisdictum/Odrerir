@@ -1,0 +1,89 @@
+package api
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+// testHandler builds the full handler without a database; only routes
+// that do not reach the database are exercised here.
+func testHandler(t *testing.T) http.Handler {
+	u, _ := url.Parse("https://odrerir.test")
+	static := fstest.MapFS{"index.html": {Data: []byte("<!DOCTYPE html>")}, "css/app.css": {Data: []byte("body{}")}}
+	return New(nil, nil, u, "").Handler(static)
+}
+
+func do(h http.Handler, method, path, origin, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if origin != "" {
+		r.Header.Set("Origin", origin)
+	}
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	w := do(testHandler(t), "GET", "/", "", "")
+	if w.Code != 200 {
+		t.Fatalf("status %d", w.Code)
+	}
+	for _, h := range []string{"Content-Security-Policy", "Strict-Transport-Security", "X-Content-Type-Options", "Referrer-Policy", "Cross-Origin-Opener-Policy"} {
+		if w.Header().Get(h) == "" {
+			t.Errorf("missing %s", h)
+		}
+	}
+	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Error("page can be framed")
+	}
+}
+
+func TestCrossSiteWriteRefused(t *testing.T) {
+	h := testHandler(t)
+	if w := do(h, "POST", "/api/v1/auth/login", "https://evil.test", `{"email":"a@b.c","password":"x"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("cross-site POST got %d", w.Code)
+	}
+	if w := do(h, "POST", "/api/v1/auth/login", "", `{}`); w.Code != http.StatusForbidden {
+		t.Fatalf("POST without Origin got %d", w.Code)
+	}
+}
+
+func TestNoSessionIsUnauthorized(t *testing.T) {
+	w := do(testHandler(t), "GET", "/api/v1/me", "", "")
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("got %d", w.Code)
+	}
+	if w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("API response cacheable")
+	}
+}
+
+func TestStaticHasNoDirectoryListing(t *testing.T) {
+	if w := do(testHandler(t), "GET", "/css/", "", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("directory listing returned %d", w.Code)
+	}
+}
+
+func TestUnknownAPIPathIsJSON404(t *testing.T) {
+	w := do(testHandler(t), "GET", "/api/v1/nope", "", "")
+	if w.Code != http.StatusNotFound || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("got %d %s", w.Code, w.Header().Get("Content-Type"))
+	}
+}
+
+func TestDecodeRejectsUnknownFields(t *testing.T) {
+	r := httptest.NewRequest("POST", "/", strings.NewReader(`{"email":"a","admin":true}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	var in struct{ Email string }
+	if decode(w, r, &in) {
+		t.Fatal("unknown field accepted")
+	}
+}

@@ -1,0 +1,186 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/abnormisdictum/odrerir/internal/auth"
+	"github.com/abnormisdictum/odrerir/internal/store"
+)
+
+// cookieName uses the __Host- prefix: the browser only accepts it over
+// HTTPS, for this exact host, on path /.
+const cookieName = "__Host-odrerir"
+
+// csp allows only this server's own scripts, styles, images and fonts.
+// Trusted Types forbid writing HTML strings into the page, which closes
+// off most cross-site scripting.
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
+	"connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; " +
+	"require-trusted-types-for 'script'; trusted-types 'none'"
+
+// securityHeaders sets protective headers on every response.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", csp)
+		h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Cross-Origin-Embedder-Policy", "require-corp")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// sameOrigin refuses state-changing requests from other sites (CSRF).
+// Browsers always send Origin on POST, PUT, PATCH and DELETE.
+func (a *API) sameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") != a.origin {
+			fail(w, http.StatusForbidden, "Cross-site request refused.")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// limitByIP applies the general per-address request limit.
+func (a *API) limitByIP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !a.generalLimit.Allow(clientIP(r)) {
+			fail(w, http.StatusTooManyRequests, "Too many requests. Please slow down.")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusWriter) WriteHeader(code int) { s.status = code; s.ResponseWriter.WriteHeader(code) }
+
+// logRequests logs method, path, status and duration. Never bodies,
+// query strings or headers, which can carry secrets.
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, status: 200}
+		id := make([]byte, 8)
+		rand.Read(id)
+		w.Header().Set("X-Request-Id", hex.EncodeToString(id))
+		next.ServeHTTP(sw, r)
+		slog.Info("http", "id", hex.EncodeToString(id), "method", r.Method, "path", r.URL.Path,
+			"status", sw.status, "ms", time.Since(start).Milliseconds(), "ip", clientIP(r))
+	})
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+type ctxKey struct{}
+
+func caller(r *http.Request) *store.Context { return r.Context().Value(ctxKey{}).(*store.Context) }
+
+// handler is an endpoint that needs a signed-in caller.
+type handler func(w http.ResponseWriter, r *http.Request, c *store.Context)
+
+// session loads the caller and allows the request only in the given stages.
+func (a *API) session(h handler, stages ...string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ck, err := r.Cookie(cookieName)
+		if err != nil {
+			fail(w, http.StatusUnauthorized, "Please sign in.")
+			return
+		}
+		c, err := a.store.SessionContext(r.Context(), ck.Value)
+		if err != nil {
+			a.clearCookie(w)
+			fail(w, http.StatusUnauthorized, "Please sign in.")
+			return
+		}
+		stage := auth.EffectiveStage(c)
+		if stage == "" {
+			a.store.DeleteSession(r.Context(), c.User.ID, c.Session.ID)
+			a.clearCookie(w)
+			fail(w, http.StatusUnauthorized, "Please sign in.")
+			return
+		}
+		c.Session.Stage = stage
+		if !contains(stages, stage) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Finish signing in first.", "stage": stage})
+			return
+		}
+		if err := a.store.TouchSession(r.Context(), c); err != nil {
+			slog.Warn("touch session", "err", err)
+		}
+		h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, c)), c)
+	})
+}
+
+// full allows only completely signed-in callers.
+func (a *API) full(h handler) http.Handler { return a.session(h, store.StageFull) }
+
+// orgAdmin allows sysadmins, and org admins acting on their own organization
+// (the {org} in the path).
+func (a *API) orgAdmin(h handler) http.Handler {
+	return a.full(func(w http.ResponseWriter, r *http.Request, c *store.Context) {
+		if !auth.CanManageOrg(c, r.PathValue("org")) {
+			fail(w, http.StatusNotFound, "Not found.")
+			return
+		}
+		h(w, r, c)
+	})
+}
+
+// sysadmin allows only system administrators.
+func (a *API) sysadmin(h handler) http.Handler {
+	return a.full(func(w http.ResponseWriter, r *http.Request, c *store.Context) {
+		if !auth.IsSysadmin(c) {
+			fail(w, http.StatusNotFound, "Not found.")
+			return
+		}
+		h(w, r, c)
+	})
+}
+
+func (a *API) setCookie(w http.ResponseWriter, tok string) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+}
+
+func (a *API) clearCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+}
+
+func contains(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// audit records an event; a failure to record is logged, never hidden.
+func (a *API) audit(r *http.Request, orgID, actorID *string, action, target string) {
+	if err := a.store.Audit(r.Context(), orgID, actorID, action, target, clientIP(r)); err != nil {
+		slog.Error("audit write failed", "action", action, "err", err)
+	}
+}
+
+func ptr(s string) *string { return &s }
