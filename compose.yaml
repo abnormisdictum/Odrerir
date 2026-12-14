@@ -1,5 +1,6 @@
 # Odrerir: run everything with `docker compose up -d`.
-# See README.md for settings. Nothing here needs editing for a local trial.
+# Every setting is in the .env file next to this one: edit that file, not
+# this one.
 name: odrerir
 
 x-hardening: &hardening
@@ -11,7 +12,7 @@ services:
   # Creates passwords, the master key and certificates on first run only.
   secrets:
     # The ready-made image is downloaded; if it cannot be, it is built here.
-    image: ghcr.io/abnormisdictum/odrerir:edge
+    image: ${ODRERIR_IMAGE:?set ODRERIR_IMAGE in .env}
     build: .
     user: "0:0" # needed once, to give each file to the container that uses it
     command: ["init-secrets", "-dir", "/secrets", "-db-host", "postgres"]
@@ -24,14 +25,10 @@ services:
     restart: "no"
 
   postgres:
-    image: postgres:18
+    image: ${POSTGRES_IMAGE:?set POSTGRES_IMAGE in .env}
     depends_on:
       secrets: { condition: service_completed_successfully }
-    environment:
-      POSTGRES_USER: odrerir_owner
-      POSTGRES_DB: odrerir
-      POSTGRES_PASSWORD_FILE: /run/pg/owner_password
-      POSTGRES_INITDB_ARGS: "--auth=scram-sha-256 --data-checksums"
+    env_file: [.env]
     # TLS 1.3 only, post-quantum key exchange only, ML-DSA certificate,
     # TLS-only password logins (see pg_hba.conf written by `secrets`).
     command:
@@ -63,7 +60,7 @@ services:
     shm_size: 128mb
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "odrerir_owner", "-d", "odrerir"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -74,7 +71,7 @@ services:
   # key exchange and a pinned ML-DSA-65 certificate; the parts inside talk
   # over loopback. See docs/design/storage.md for backup copies and failover.
   storage: &storage
-    image: chrislusf/seaweedfs:4.57
+    image: ${SEAWEEDFS_IMAGE:?set SEAWEEDFS_IMAGE in .env}
     depends_on:
       secrets: { condition: service_completed_successfully }
     command:
@@ -127,16 +124,12 @@ services:
   # Applies database migrations as the owner, then exits. The web server
   # never sees the owner password.
   migrate:
-    image: ghcr.io/abnormisdictum/odrerir:edge
+    image: ${ODRERIR_IMAGE:?set ODRERIR_IMAGE in .env}
     pull_policy: never # fetched or built by the "secrets" service above
     depends_on:
       postgres: { condition: service_healthy }
     command: ["migrate"]
-    environment:
-      ODRERIR_DB_OWNER_URL: postgres://odrerir_owner@postgres:5432/odrerir
-      ODRERIR_DB_CA_FILE: /run/odrerir/db.crt
-      ODRERIR_DB_OWNER_PASSWORD_FILE: /run/odrerir/owner_password
-      ODRERIR_DB_APP_PASSWORD_FILE: /run/odrerir/app_password
+    env_file: [.env]
     volumes:
       - type: volume
         source: secrets
@@ -148,34 +141,16 @@ services:
     restart: "no"
 
   app:
-    image: ghcr.io/abnormisdictum/odrerir:edge
+    image: ${ODRERIR_IMAGE:?set ODRERIR_IMAGE in .env}
     pull_policy: never # fetched or built by the "secrets" service above
     depends_on:
       migrate: { condition: service_completed_successfully }
       storage: { condition: service_healthy }
       storage-backup: { condition: service_healthy }
     command: ["serve"]
-    environment:
-      # Only the address to start with: everything else is set in the web
-      # interface and kept in the database.
-      ODRERIR_PUBLIC_URL: ${ODRERIR_PUBLIC_URL:-https://localhost:8443}
-      ODRERIR_DB_URL: postgres://odrerir_app@postgres:5432/odrerir
-      # To add a read replica later, point this at it:
-      ODRERIR_DB_READ_URL: ${ODRERIR_DB_READ_URL:-}
-      ODRERIR_DB_CA_FILE: /run/odrerir/db.crt
-      ODRERIR_DB_PASSWORD_FILE: /run/odrerir/db_password
-      ODRERIR_MASTER_KEY_FILE: /run/odrerir/master.key
-      ODRERIR_S3_ENDPOINT: https://storage:8333
-      ODRERIR_S3_CA_FILE: /run/odrerir/s3.crt
-      ODRERIR_S3_ACCESS_KEY_FILE: /run/odrerir/s3_access_key
-      ODRERIR_S3_SECRET_KEY_FILE: /run/odrerir/s3_secret_key
-      # The bundled backup store (used only if chosen in the web interface):
-      ODRERIR_S3_BACKUP_ENDPOINT: https://storage-backup:8333
-      ODRERIR_S3_BACKUP_CA_FILE: /run/odrerir/s3-backup.crt
-      ODRERIR_S3_BACKUP_ACCESS_KEY_FILE: /run/odrerir/s3-backup_access_key
-      ODRERIR_S3_BACKUP_SECRET_KEY_FILE: /run/odrerir/s3-backup_secret_key
+    env_file: [.env]
     ports:
-      - "${ODRERIR_PORT:-8443}:8443"
+      - "${ODRERIR_PORT:?set ODRERIR_PORT in .env}:8443"
     volumes:
       - type: volume
         source: secrets
