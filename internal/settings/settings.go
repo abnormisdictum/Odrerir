@@ -1,6 +1,6 @@
 // Package settings holds the server settings that administrators change in
-// the web interface: the address, the certificate, the post-quantum switch
-// and the backup store. It only describes and checks them; applying them
+// the web interface: the address, the certificate, the post-quantum switch,
+// the trusted reverse proxies and the backup store. It only describes and checks them; applying them
 // is up to the parts that use them.
 package settings
 
@@ -9,9 +9,13 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
+
+	"github.com/abnormisdictum/odrerir/internal/clientip"
 )
 
 // Certificate sources.
@@ -34,6 +38,10 @@ type Server struct {
 	PQOnly    bool   `json:"pq_only" yaml:"pq_only"`
 	TLS       TLS    `json:"tls" yaml:"tls"`
 	Backup    Backup `json:"backup" yaml:"backup"`
+	// Proxies are the reverse proxies in front of Odrerir (addresses or
+	// networks). Only requests from them may say, in X-Forwarded-For,
+	// which visitor they carry.
+	Proxies []string `json:"trusted_proxies" yaml:"trusted_proxies,omitempty"`
 }
 
 // TLS says where the web certificate comes from.
@@ -98,6 +106,9 @@ func (s *Server) Validate() error {
 	default:
 		return errors.New("Choose where the certificate comes from.")
 	}
+	if err := s.validateProxies(); err != nil {
+		return err
+	}
 	switch s.Backup.Mode {
 	case BackupNone, BackupBundled:
 		s.Backup = Backup{Mode: s.Backup.Mode}
@@ -139,6 +150,36 @@ func (s *Server) KeepSecrets(old Server) {
 	if s.Backup.Mode == BackupCustom && s.Backup.SecretKey == "" && s.Backup.Endpoint == old.Backup.Endpoint {
 		s.Backup.SecretKey = old.Backup.SecretKey
 	}
+}
+
+// maxProxies caps the trusted proxy list; a real setup has one or two.
+const maxProxies = 20
+
+// validateProxies checks the trusted proxy list and writes it in its
+// standard form. A network wider than /8 (IPv4) or /32 (IPv6) would let
+// much of the internet claim any address, so it is refused.
+func (s *Server) validateProxies() error {
+	if len(s.Proxies) > maxProxies {
+		return fmt.Errorf("Name at most %d reverse proxies.", maxProxies)
+	}
+	ps, bad := clientip.ParsePrefixes(s.Proxies)
+	if bad != "" {
+		return fmt.Errorf("%q is not an IP address or network (like 172.18.0.5 or 172.18.0.0/16).", bad)
+	}
+	s.Proxies = make([]string, len(ps))
+	for i, p := range ps {
+		if (p.Addr().Is4() && p.Bits() < 8) || (p.Addr().Is6() && p.Bits() < 32) {
+			return fmt.Errorf("%s is too wide for a reverse proxy. Name the proxy's own address.", p)
+		}
+		s.Proxies[i] = p.String()
+	}
+	return nil
+}
+
+// TrustedProxies returns the checked trusted proxy networks.
+func (s Server) TrustedProxies() []netip.Prefix {
+	ps, _ := clientip.ParsePrefixes(s.Proxies)
+	return ps
 }
 
 // Public returns a copy without secrets, for showing in the web interface.

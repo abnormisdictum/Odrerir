@@ -147,6 +147,7 @@ func (s *Store) DeleteExpired(ctx context.Context) error {
 		"DELETE FROM sessions WHERE expires_at < now() OR created_at < now() - '" + MaxLifetime.String() + "'::interval",
 		"DELETE FROM setup_tokens WHERE expires_at < now()",
 		"DELETE FROM sso_states WHERE expires_at < now()",
+		"DELETE FROM login_failures WHERE updated_at < now() - '1 day'::interval AND (locked_until IS NULL OR locked_until < now())",
 	} {
 		if _, err := s.db.Write.Exec(ctx, q); err != nil {
 			return err

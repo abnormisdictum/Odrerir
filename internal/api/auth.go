@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/abnormisdictum/odrerir/internal/auth"
 	"github.com/abnormisdictum/odrerir/internal/password"
@@ -14,7 +13,7 @@ import (
 const badLogin = "The email or password is wrong, or the account is locked for a while."
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
-	if !a.authLimit.Allow(clientIP(r)) {
+	if !a.authLimit.Allow(clientKey(r)) {
 		fail(w, http.StatusTooManyRequests, "Too many sign-in attempts. Please wait a minute.")
 		return
 	}
@@ -55,7 +54,9 @@ func failLogin(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // checkPassword returns the account if the password is right and the
-// account may sign in. Every refusal is errBadLogin and takes about as
+// account may sign in. Ten wrong passwords lock out only the visitor who
+// typed them (their address, or IPv6 /64), so nobody else can lock
+// someone out by guessing. Every refusal is errBadLogin and takes about as
 // long as a real password check, so it reveals nothing.
 func (a *API) checkPassword(r *http.Request, email, pw string) (*store.User, error) {
 	u, err := a.store.UserByEmail(r.Context(), email)
@@ -65,17 +66,22 @@ func (a *API) checkPassword(r *http.Request, email, pw string) (*store.User, err
 	} else if err != nil {
 		return nil, err
 	}
-	if u.LockedUntil != nil && u.LockedUntil.After(time.Now()) {
+	source := clientKey(r)
+	locked, err := a.store.LoginLocked(r.Context(), u.ID, source)
+	if err != nil {
+		return nil, err
+	}
+	if locked {
 		password.VerifyDummy(pw)
 		a.audit(r, u.OrgID, &u.ID, "login.locked", u.Email)
 		return nil, errBadLogin
 	}
 	if ok, err := password.Verify(pw, u.PasswordHash); err != nil || !ok {
-		a.store.RecordLoginFailure(r.Context(), u.ID)
+		a.store.RecordLoginFailure(r.Context(), u.ID, source)
 		a.audit(r, u.OrgID, &u.ID, "login.failure", u.Email)
 		return nil, errBadLogin
 	}
-	a.store.ResetLoginFailures(r.Context(), u.ID)
+	a.store.ResetLoginFailures(r.Context(), u.ID, source)
 	if u.Disabled {
 		return nil, errBadLogin
 	}
@@ -145,7 +151,7 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request, c *store.Context) {
 
 // setupPassword sets a password from a one-time link.
 func (a *API) setupPassword(w http.ResponseWriter, r *http.Request) {
-	if !a.authLimit.Allow(clientIP(r)) {
+	if !a.authLimit.Allow(clientKey(r)) {
 		fail(w, http.StatusTooManyRequests, "Too many attempts. Please wait a minute.")
 		return
 	}
@@ -209,7 +215,7 @@ func (in *firstSysadmin) check() (settings.Server, error) {
 // createFirstSysadmin sets a new server's base URL and creates its first
 // system administrator.
 func (a *API) createFirstSysadmin(w http.ResponseWriter, r *http.Request) {
-	if !a.authLimit.Allow(clientIP(r)) {
+	if !a.authLimit.Allow(clientKey(r)) {
 		fail(w, http.StatusTooManyRequests, "Too many attempts. Please wait a minute.")
 		return
 	}

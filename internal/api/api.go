@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"io/fs"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,11 +35,12 @@ type API struct {
 	sso       *sso.Client
 	storage   *storage.Storage
 	tls       *webtls.Manager
-	bundled   *storage.TargetConfig  // the backup store that ships with Odrerir, if any
-	server    atomic.Pointer[string] // the public address in use, e.g. https://music.example.org
-	bootstrap atomic.Bool            // true until the first sysadmin exists
-	pay       *payments.Registry     // payment provider plug-ins
-	keys      keyservice.Service     // gives buyers their track keys
+	bundled   *storage.TargetConfig          // the backup store that ships with Odrerir, if any
+	server    atomic.Pointer[string]         // the public address in use, e.g. https://music.example.org
+	bootstrap atomic.Bool                    // true until the first sysadmin exists
+	proxies   atomic.Pointer[[]netip.Prefix] // trusted reverse proxies
+	pay       *payments.Registry             // payment provider plug-ins
+	keys      keyservice.Service             // gives buyers their track keys
 
 	generalLimit *ratelimit.Limiter // every request, per IP
 	authLimit    *ratelimit.Limiter // sign-in attempts, per IP
@@ -85,6 +87,7 @@ func New(o Options) *API {
 	}
 	none := ""
 	a.server.Store(&none)
+	a.proxies.Store(&[]netip.Prefix{})
 	return a
 }
 
@@ -222,7 +225,7 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "Not found.") })
 	m.Handle("/", staticFiles(static))
 
-	return logRequests(securityHeaders(a.limitByIP(a.sameOrigin(apiNoStore(m)))))
+	return a.realIP(logRequests(securityHeaders(a.limitByIP(a.sameOrigin(apiNoStore(m))))))
 }
 
 // apiNoStore keeps API responses out of every cache.

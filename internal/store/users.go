@@ -16,39 +16,38 @@ const (
 
 // User is an account.
 type User struct {
-	ID            string     `json:"id"`
-	OrgID         *string    `json:"org_id"`
-	Role          string     `json:"role"`   // role in the organization; "" if none
-	Roles         []string   `json:"roles"`  // artist, editor, moderator, listener, bot
-	Groups        []string   `json:"groups"` // ids of the organization's own groups they are in
-	Sysadmin      bool       `json:"sysadmin"`
-	Email         string     `json:"email"`
-	Name          string     `json:"name"`
-	Theme         string     `json:"theme"`
-	Accent        string     `json:"accent"`
-	Disabled      bool       `json:"disabled"`
-	HasPassword   bool       `json:"has_password"`
-	HasMFA        bool       `json:"mfa"`
-	HasSSO        bool       `json:"sso"`
-	CreatedAt     time.Time  `json:"created_at"`
-	SetupDone     bool       `json:"setup_done"` // finished first-time setup
-	PasswordHash  string     `json:"-"`
-	TOTPSecretEnc []byte     `json:"-"`
-	TOTPPending   []byte     `json:"-"`
-	TOTPLastStep  int64      `json:"-"`
-	LockedUntil   *time.Time `json:"-"`
+	ID            string    `json:"id"`
+	OrgID         *string   `json:"org_id"`
+	Role          string    `json:"role"`   // role in the organization; "" if none
+	Roles         []string  `json:"roles"`  // artist, editor, moderator, listener, bot
+	Groups        []string  `json:"groups"` // ids of the organization's own groups they are in
+	Sysadmin      bool      `json:"sysadmin"`
+	Email         string    `json:"email"`
+	Name          string    `json:"name"`
+	Theme         string    `json:"theme"`
+	Accent        string    `json:"accent"`
+	Disabled      bool      `json:"disabled"`
+	HasPassword   bool      `json:"has_password"`
+	HasMFA        bool      `json:"mfa"`
+	HasSSO        bool      `json:"sso"`
+	CreatedAt     time.Time `json:"created_at"`
+	SetupDone     bool      `json:"setup_done"` // finished first-time setup
+	PasswordHash  string    `json:"-"`
+	TOTPSecretEnc []byte    `json:"-"`
+	TOTPPending   []byte    `json:"-"`
+	TOTPLastStep  int64     `json:"-"`
 }
 
 const userCols = `id, org_id, coalesce(role, ''), is_sysadmin, email, name, theme, accent, disabled,
 	coalesce(password_hash, ''), totp_secret_enc, totp_pending_enc, totp_last_step,
-	sso_subject IS NOT NULL, locked_until, created_at, setup_done,
+	sso_subject IS NOT NULL, created_at, setup_done,
 	coalesce((SELECT array_agg(ur.role ORDER BY ur.role) FROM user_roles ur WHERE ur.user_id=users.id), '{}'),
 	coalesce((SELECT array_agg(gm.group_id::text ORDER BY gm.group_id) FROM group_members gm WHERE gm.user_id=users.id), '{}')`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
 	err := row.Scan(&u.ID, &u.OrgID, &u.Role, &u.Sysadmin, &u.Email, &u.Name, &u.Theme, &u.Accent, &u.Disabled,
-		&u.PasswordHash, &u.TOTPSecretEnc, &u.TOTPPending, &u.TOTPLastStep, &u.HasSSO, &u.LockedUntil, &u.CreatedAt, &u.SetupDone, &u.Roles, &u.Groups)
+		&u.PasswordHash, &u.TOTPSecretEnc, &u.TOTPPending, &u.TOTPLastStep, &u.HasSSO, &u.CreatedAt, &u.SetupDone, &u.Roles, &u.Groups)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -174,7 +173,13 @@ func (s *Store) SetProfile(ctx context.Context, id, name, theme, accent string) 
 
 // SetPassword stores a new password hash and clears any lockout.
 func (s *Store) SetPassword(ctx context.Context, id, hash string) error {
-	return one(s.db.Write.Exec(ctx, "UPDATE users SET password_hash=$2, failed_logins=0, locked_until=NULL WHERE id=$1", id, hash))
+	return pgx.BeginFunc(ctx, s.db.Write, func(tx pgx.Tx) error {
+		if err := one(tx.Exec(ctx, "UPDATE users SET password_hash=$2 WHERE id=$1", id, hash)); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM login_failures WHERE user_id=$1", id)
+		return err
+	})
 }
 
 // Lockout policy: after maxFailures wrong passwords, refuse for lockFor.
@@ -183,18 +188,31 @@ const (
 	lockFor     = 15 * time.Minute
 )
 
-// RecordLoginFailure counts a wrong password and locks the account when
-// the limit is reached.
-func (s *Store) RecordLoginFailure(ctx context.Context, id string) error {
-	_, err := s.db.Write.Exec(ctx, `UPDATE users SET failed_logins = failed_logins + 1,
-		locked_until = CASE WHEN failed_logins + 1 >= $2 THEN now() + $3::interval ELSE locked_until END
-		WHERE id=$1`, id, maxFailures, lockFor.String())
+// LoginLocked reports whether source (a visitor's address or network) is
+// locked out of the account.
+func (s *Store) LoginLocked(ctx context.Context, userID, source string) (bool, error) {
+	var locked bool
+	err := s.db.Write.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM login_failures
+		WHERE user_id=$1 AND source=$2 AND locked_until > now())`, userID, source).Scan(&locked)
+	return locked, err
+}
+
+// RecordLoginFailure counts a wrong password from source and locks that
+// source out of the account when the limit is reached. Counting starts
+// again once a lock has run out.
+func (s *Store) RecordLoginFailure(ctx context.Context, userID, source string) error {
+	_, err := s.db.Write.Exec(ctx, `INSERT INTO login_failures AS f (user_id, source, failures) VALUES ($1, $2, 1)
+		ON CONFLICT (user_id, source) DO UPDATE SET updated_at = now(),
+		failures = CASE WHEN f.locked_until <= now() THEN 1 ELSE f.failures + 1 END,
+		locked_until = CASE WHEN f.locked_until <= now() THEN NULL
+			WHEN f.failures + 1 >= $3 THEN now() + $4::interval ELSE f.locked_until END`,
+		userID, source, maxFailures, lockFor.String())
 	return err
 }
 
-// ResetLoginFailures clears the failure count after a good password.
-func (s *Store) ResetLoginFailures(ctx context.Context, id string) error {
-	_, err := s.db.Write.Exec(ctx, "UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=$1", id)
+// ResetLoginFailures clears the count for source after a good password.
+func (s *Store) ResetLoginFailures(ctx context.Context, userID, source string) error {
+	_, err := s.db.Write.Exec(ctx, "DELETE FROM login_failures WHERE user_id=$1 AND source=$2", userID, source)
 	return err
 }
 

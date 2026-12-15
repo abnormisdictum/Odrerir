@@ -1,5 +1,5 @@
-// Server settings (web address, certificate, post-quantum switch, backup
-// store) and settings backups. The cards are shared by the System pages
+// Server settings (web address, certificate, post-quantum switch, reverse
+// proxy, backup store) and settings backups. The cards are shared by the System pages
 // and the guided first-run setup.
 import { h, form, field, toast } from "../dom.js";
 import { get, put, post } from "../api.js";
@@ -10,7 +10,7 @@ export async function loadServer() {
   const cur = await get("/system/server");
   cur.save = async (change) => {
     const next = structuredClone(cur.settings);
-    for (const [k, v] of Object.entries(change)) next[k] = typeof v === "object" ? { ...next[k], ...v } : v;
+    for (const [k, v] of Object.entries(change)) next[k] = v && typeof v === "object" && !Array.isArray(v) ? { ...next[k], ...v } : v;
     await put("/system/server", next);
     Object.assign(cur, await get("/system/server"));
   };
@@ -94,6 +94,37 @@ export function securityCard(cur, policy, onSaved, submit = "Save") {
     }));
 }
 
+// proxyCard: the reverse proxies whose X-Forwarded-For header is believed,
+// so each visitor gets their own rate limits and sign-in lockout.
+export function proxyCard(cur, onSaved, submit = "Save") {
+  const list = h("textarea", { name: "proxies", rows: 3, spellcheck: "false", placeholder: "172.18.0.5",
+    "aria-describedby": "proxy-help" }, (cur.settings.trusted_proxies || []).join("\n"));
+  const use = h("button", { type: "button", class: "btn secondary small", onclick: () => {
+    const lines = list.value.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (!lines.includes(cur.request_from)) list.value = [...lines, cur.request_from].join("\n");
+  } }, `Add ${cur.request_from}`);
+  const seen = h("p", { class: "small" });
+  const showSeen = () => seen.replaceChildren(`Your requests reach Odrerir from ${cur.request_from}`,
+    cur.forwarded ? " and carry a forwarded address, so that is most likely your reverse proxy." : ", with no forwarded address.",
+    ` Odrerir counts you as ${cur.seen_as}.`);
+  showSeen();
+  return h("section", { class: "card stack" },
+    h("h2", {}, "Reverse proxy"),
+    h("p", { class: "muted", id: "proxy-help" },
+      "If Odrerir sits behind a reverse proxy (such as Pangolin, Traefik, Caddy or nginx), every visitor seems to come from the proxy, so they all share one set of sign-in limits. Enter the proxy's address here, one per line, so each visitor is counted on their own. Leave it empty if people connect to Odrerir directly."),
+    seen,
+    form([
+      h("label", { class: "field" }, h("span", {}, "Trusted reverse proxies (IP addresses or networks)"), list),
+      cur.forwarded && h("div", {}, use),
+    ], submit, async (data) => {
+      const proxies = data.proxies.split("\n").map((l) => l.trim()).filter(Boolean);
+      await cur.save({ trusted_proxies: proxies });
+      showSeen();
+      toast("Saved. Visitors are now counted by their own address.");
+      onSaved && onSaved();
+    }));
+}
+
 // backupStoreCard: where backup copies of files go.
 export function backupStoreCard(cur, policy, onSaved, submit = "Save") {
   const b = cur.settings.backup;
@@ -134,7 +165,7 @@ export async function page() {
   return h("div", {},
     h("h1", {}, "Server settings"),
     h("p", { class: "muted" }, "Changes apply at once, without a restart. If the base URL or certificate below is ever wrong, open https://<server IP>:8443 to fix it."),
-    addressCard(cur), securityCard(cur, policy), backupStoreCard(cur, policy));
+    addressCard(cur), securityCard(cur, policy), proxyCard(cur), backupStoreCard(cur, policy));
 }
 
 // download saves data as a file on the person's computer.

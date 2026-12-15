@@ -11,7 +11,7 @@ This document describes the server, database and web interface that everything e
 | Database | PostgreSQL 18. Two connection pools (read-write and read-only) so a replica can be added by setting one variable. |
 | Deployment | `compose.yaml`: a one-time secrets step, PostgreSQL, a one-time migration step, and the server. |
 
-Code is split into small packages that each do one job: `password` (Argon2id), `totp` (RFC 6238), `token` (random tokens and their hashes), `secretbox` (sealing secrets at rest), `certs`, `tlsconf`, `safehttp` (outbound calls that cannot reach internal addresses), `ratelimit`, `sso` (OpenID Connect), `store` (all SQL), `auth` (policy rules) and `api` (HTTP handlers).
+Code is split into small packages that each do one job: `password` (Argon2id), `totp` (RFC 6238), `token` (random tokens and their hashes), `secretbox` (sealing secrets at rest), `certs`, `tlsconf`, `safehttp` (outbound calls that cannot reach internal addresses), `ratelimit`, `clientip` (the visitor's address behind a reverse proxy), `sso` (OpenID Connect), `store` (all SQL), `auth` (policy rules) and `api` (HTTP handlers).
 
 ## 2. Tenants and roles
 
@@ -24,7 +24,7 @@ There is no public sign-up. Accounts are created by an administrator, who gets a
 
 ## 3. Sign-in
 
-- **Passwords:** Argon2id (64 MiB, 3 passes, 2 lanes), 12 to 256 characters, no composition rules (NIST SP 800-63B). At most four hashes run at once, so a flood of sign-ins cannot exhaust memory. Unknown emails take the same time as wrong passwords. Ten wrong passwords lock the account for 15 minutes; sign-in attempts are also rate-limited per address.
+- **Passwords:** Argon2id (64 MiB, 3 passes, 2 lanes), 12 to 256 characters, no composition rules (NIST SP 800-63B). At most four hashes run at once, so a flood of sign-ins cannot exhaust memory. Unknown emails take the same time as wrong passwords. Ten wrong passwords lock out the visitor who typed them (their address, or their IPv6 /64) from that account for 15 minutes; the account owner and everyone else can still sign in, so knowing someone's email address is not enough to lock them out. A new password clears every lockout. Sign-in attempts are also rate-limited per address.
 - **Two-factor authentication:** TOTP with a 256-bit secret, sealed at rest. A code works only once, even across several servers (the last used time step is updated atomically). Ten single-use recovery codes of 80 bits each, stored as hashes. More than five wrong codes in a minute end the sign-in attempt.
 - **Single sign-on:** OpenID Connect authorization code flow with PKCE, state and nonce, one identity provider per organization. The client secret is write-only in the API and sealed at rest. People are matched by the provider's subject, then by verified email within the same organization; new people get a member account. The provider address is fetched through a client that refuses private and loopback addresses (SSRF protection).
 - **Sessions:** a 256-bit random token in a `__Host-` cookie (Secure, HttpOnly, SameSite=Strict); only its SHA3-256 hash is stored. One hour idle timeout, 12 hours at most. A session moves through stages (`mfa` → `full`, or `enroll` → `full`), and gets a new token at each step.
@@ -39,6 +39,7 @@ There is no public sign-up. Accounts are created by an administrator, who gets a
 ## 4. Protecting the API
 
 - Every request: per-address rate limit, a 64 KB body limit, JSON only, unknown fields refused.
+- **Visitor addresses behind a reverse proxy:** limits, lockouts, the log and the audit trail use the address a request comes from. Behind a reverse proxy (Pangolin, Traefik, Caddy, nginx) that would be the proxy for everyone, so the system administrator names the proxy in Server settings > Reverse proxy (addresses or networks, nothing wider than /8 or IPv6 /32). Only requests from a named proxy may say, in `X-Forwarded-For`, which visitor they carry; Odrerir reads that header from the nearest hop outwards and takes the first address that is not a named proxy, so a visitor cannot pass off a made-up address (`internal/clientip`). The page shows where the administrator's own request came from to make this easy. IPv6 visitors are counted per /64.
 - Every state-changing request must come from the site's own origin (CSRF protection), on top of SameSite=Strict cookies.
 - Headers: a strict Content-Security-Policy (only this site's own scripts, styles and fonts, no inline code, Trusted Types so no HTML strings can reach the page), HSTS, no framing, no referrer, no caching of API responses.
 - The web interface never builds HTML from strings, so data cannot become markup.
