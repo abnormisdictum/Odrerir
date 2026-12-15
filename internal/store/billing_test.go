@@ -55,10 +55,10 @@ func TestPurchaseBooksAndRefund(t *testing.T) {
 	if err := s.CreatePaymentAccount(ctx, acct); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutListing(ctx, Listing{FileID: fileID, ArtistID: listener.ID, Title: "x", Currency: "EUR", Price: 100, AccountID: acct.ID}); !errors.Is(err, ErrNotFound) {
+	if err := s.PutListing(ctx, Listing{FileID: fileID, ArtistID: listener.ID, Title: "x", Currency: "EUR", Price: 100, AccountID: acct.ID}, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("someone else listed the track: %v", err)
 	}
-	if err := s.PutListing(ctx, Listing{FileID: fileID, ArtistID: artist.ID, Title: "Song", Currency: "EUR", Price: 990, AccountID: acct.ID, OnSale: true}); err != nil {
+	if err := s.PutListing(ctx, Listing{FileID: fileID, ArtistID: artist.ID, Title: "Song", Currency: "EUR", Price: 990, AccountID: acct.ID, OnSale: true}, []byte{9}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SaleListing(ctx, org.ID, fileID); err != nil {

@@ -328,7 +328,7 @@ func TestBuy(t *testing.T) {
 
 	want(t, order(buyer, fileID), 404, "not listed yet")
 	if err := e.st.PutListing(e.ctx, store.Listing{FileID: fileID, ArtistID: artist.ID, Title: "Song", Currency: "EUR",
-		Price: 100, AccountID: acct.ID, OnSale: true}); err != nil {
+		Price: 100, AccountID: acct.ID, OnSale: true}, []byte{9}); err != nil {
 		t.Fatal(err)
 	}
 	want(t, order(artist, fileID), 400, "own track")

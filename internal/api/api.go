@@ -105,6 +105,8 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.HandleFunc("POST /api/v1/auth/setup", a.setupPassword)
 	m.HandleFunc("GET /api/v1/auth/bootstrap", a.bootstrapStatus)
 	m.HandleFunc("POST /api/v1/auth/bootstrap", a.createFirstSysadmin)
+	m.HandleFunc("GET /api/v1/auth/join/{slug}", a.joinInfo)
+	m.HandleFunc("POST /api/v1/auth/join/{slug}", a.join)
 	m.HandleFunc("GET /api/v1/auth/sso/{slug}/start", a.ssoStart)
 	m.HandleFunc("GET /api/v1/auth/sso/callback", a.ssoCallback)
 	m.HandleFunc("GET /api/v1/meta", a.meta)
@@ -150,7 +152,6 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	m.Handle("GET /api/v1/me/library/{id}", a.feature(permissions.Listen, a.libraryTrack))
 	m.Handle("GET /api/v1/me/library/{id}/chunks/{n}", a.feature(permissions.Listen, a.libraryChunk))
 	m.Handle("GET /api/v1/me/service-key", a.feature(permissions.Sell, a.serviceKey))
-	m.Handle("PUT /api/v1/me/tracks/{id}/service-key", a.feature(permissions.Sell, a.putServiceKey))
 
 	// Listening together: people, artists, following and search.
 	m.Handle("GET /api/v1/people/{id}", a.member(a.getPerson))

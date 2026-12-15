@@ -44,13 +44,6 @@ func (s *Store) AddServiceKey(ctx context.Context, orgID string, public, sealed 
 	return mapErr(err)
 }
 
-// SetServiceKey stores the key of one of an artist's listed tracks,
-// wrapped to the organization's service key.
-func (s *Store) SetServiceKey(ctx context.Context, artistID, fileID string, wrapped []byte) error {
-	return one(s.db.Write.Exec(ctx, "UPDATE listings SET service_key=$3 WHERE file_id=$1 AND artist_id=$2",
-		fileID, artistID, wrapped))
-}
-
 // Grant is a purchase whose key can be wrapped to its listener now: the
 // artist shared the track key and the listener has a public key.
 type Grant struct {

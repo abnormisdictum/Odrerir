@@ -110,16 +110,27 @@ func (s *Store) CountSysadmins(ctx context.Context) (int, error) {
 }
 
 // DefaultRole is the role a new member starts with (an admin can change it).
-const DefaultRole = "artist"
+const DefaultRole = "listener"
 
-// CreateUser adds an organization member with no password, as an artist.
+// CreateUser adds an organization member with no password, as a listener.
 func (s *Store) CreateUser(ctx context.Context, orgID, role, email, name string) (*User, error) {
+	return s.addMember(ctx, orgID, role, email, name, nil)
+}
+
+// RegisterUser adds a member who signed up by themselves: a plain member
+// and listener, with the password they chose.
+func (s *Store) RegisterUser(ctx context.Context, orgID, email, name, passwordHash string) (*User, error) {
+	return s.addMember(ctx, orgID, RoleUser, email, name, &passwordHash)
+}
+
+// addMember adds an organization member with the default role.
+func (s *Store) addMember(ctx context.Context, orgID, role, email, name string, passwordHash *string) (*User, error) {
 	var u *User
 	err := pgx.BeginFunc(ctx, s.db.Write, func(tx pgx.Tx) error {
 		var err error
 		u, err = scanUser(tx.QueryRow(ctx,
-			"INSERT INTO users (org_id, role, email, name) VALUES ($1,$2,$3,$4) RETURNING "+userCols,
-			orgID, role, email, name))
+			"INSERT INTO users (org_id, role, email, name, password_hash) VALUES ($1,$2,$3,$4,$5) RETURNING "+userCols,
+			orgID, role, email, name, passwordHash))
 		if err != nil {
 			return err
 		}

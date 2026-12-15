@@ -1,7 +1,9 @@
 // A person's encryption keys. They are made in the browser and never leave
 // it unencrypted: the server keeps the public keys, and the private keys
 // sealed with a key derived from the person's passphrase (Argon2id, then
-// AES-256-GCM). Unlocked keys live only in this page's memory.
+// AES-256-GCM). Unlocked keys live only in this page's memory, and only
+// for the account that unlocked them: after signing in as someone else
+// they count as locked, so nobody's keys are ever used for another account.
 //
 // Keys: X-Wing (ML-KEM-768 + X25519) to receive file keys, ML-DSA-65 and
 // Ed25519 to sign manifests. All three come from 32-byte seeds.
@@ -11,15 +13,24 @@ import { ed25519 } from "../../vendor/noble/curves/ed25519.js";
 import { argon2idAsync } from "../../vendor/noble/hashes/argon2.js";
 import { get, post, put } from "../api.js";
 import { b64, unb64, utf8, aesKey, seal, open } from "./util.js";
+import { state } from "../app.js";
 
 const KDF = { t: 3, m: 64 * 1024, p: 1 };
 const BUNDLE_AAD = utf8("odrerir-keys-v1");
 
-let unlocked = null; // { kem, mldsa, ed, pub }
+let unlocked = null; // { kem, mldsa, ed, owner }
 
-export const isUnlocked = () => unlocked !== null;
-export const current = () => unlocked;
+const signedIn = () => state.me?.user?.id || null;
+
+// current returns the signed-in person's unlocked keys, or null.
+export function current() {
+  if (unlocked && unlocked.owner !== signedIn()) lock();
+  return unlocked;
+}
+export const isUnlocked = () => current() !== null;
 export function lock() { unlocked = null; }
+
+const own = (k) => ({ ...k, owner: signedIn() });
 
 // remote returns the saved keys, or null if the person has none yet.
 export async function remote() {
@@ -53,7 +64,7 @@ export async function create(pass) {
     kem_public: b64(k.kem.publicKey), mldsa_public: b64(k.mldsa.publicKey), ed25519_public: b64(k.ed.publicKey),
     private_bundle: b64(await sealSeeds(seeds, pass)),
   });
-  unlocked = k;
+  unlocked = own(k);
 }
 
 // unlock opens the saved private keys with the passphrase.
@@ -70,7 +81,7 @@ export async function unlock(pass) {
   }
   const k = fromSeeds(seeds);
   if (b64(k.kem.publicKey) !== saved.kem_public) throw new Error("Your saved keys do not match. Contact an administrator.");
-  unlocked = k;
+  unlocked = own(k);
 }
 
 // changePassphrase seals the unlocked keys with a new passphrase.

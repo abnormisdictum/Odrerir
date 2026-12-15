@@ -108,7 +108,7 @@ export async function users(base, org) {
         h("label", { class: "field" }, h("span", {}, "Access"),
           h("select", { name: "role" }, h("option", { value: "user" }, "Member"), h("option", { value: "org_admin" }, "Admin (manages this organization)"))),
         h("fieldset", { class: "stack roles-field" }, h("legend", {}, "Roles"),
-          ROLES.map(([id, label, help]) => h("label", { class: "check" }, h("input", { type: "checkbox", name: "roles", value: id, checked: id === "artist" }),
+          ROLES.map(([id, label, help]) => h("label", { class: "check" }, h("input", { type: "checkbox", name: "roles", value: id, checked: id === "listener" }),
             h("span", {}, h("strong", {}, label), " ", h("span", { class: "small muted" }, help))))),
       ], "Add", async (data, err, f) => {
         const roles = [...f.querySelectorAll("input[name=roles]:checked")].map((i) => i.value);
@@ -203,8 +203,12 @@ async function settings(base, org, info) {
         check("require_sso", "Require single sign-on",
           "Passwords stop working for everyone in this organization; they must sign in through your identity provider. Set up single sign-on first.", org.require_sso),
         replication(org, info),
+        check("open_registration", "Let people sign up by themselves",
+          "Anyone with the join link below can make an account. New accounts can only listen and buy; give them more roles under People. Not available while single sign-on is required.", org.open_registration),
+        h("div", { class: "small" }, h("p", { class: "muted" }, "Join link:"), copyBox(`${location.origin}/#/join/${org.slug}`)),
       ], "Save policy", async (data) => {
-        const body = { name: data.name, require_mfa: data.require_mfa === "on", require_sso: data.require_sso === "on" };
+        const body = { name: data.name, require_mfa: data.require_mfa === "on", require_sso: data.require_sso === "on",
+          open_registration: data.open_registration === "on" };
         if (!info.replicate_by_system && (info.backup_available || org.replicate)) body.replicate = data.replicate === "on";
         Object.assign(org, (await patch(base, body)));
         toast("Policy saved.");
