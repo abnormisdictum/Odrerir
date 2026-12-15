@@ -38,6 +38,7 @@ type Organization struct {
 	RequireMFA bool   `yaml:"require_mfa"`
 	RequireSSO bool   `yaml:"require_sso"`
 	Replicate  bool   `yaml:"replicate"`
+	OpenJoin   bool   `yaml:"open_registration,omitempty"`
 	SSO        *SSO   `yaml:"sso,omitempty"`
 	// Workflow is the upload workflow, if the organization saved one.
 	Workflow *workflow.Graph `yaml:"workflow,omitempty"`

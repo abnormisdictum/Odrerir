@@ -20,6 +20,9 @@ var ErrNotFound = errors.New("not found")
 // ErrConflict is returned when a unique value (email, slug) is already taken.
 var ErrConflict = errors.New("already exists")
 
+// ErrInvalid is returned when a change breaks a rule of the data model.
+var ErrInvalid = errors.New("not allowed")
+
 // Store wraps the database pools.
 type Store struct{ db *db.DB }
 
@@ -41,6 +44,8 @@ func mapErr(err error) error {
 			return ErrConflict
 		case "22P02": // invalid_text_representation: a malformed ID cannot exist
 			return ErrNotFound
+		case "23514": // check_violation: a rule of the data model said no
+			return ErrInvalid
 		}
 	}
 	return err

@@ -1,11 +1,11 @@
 // Tracks a listener bought, and an artist's side of selling them.
 //
 // The artist's browser opens a track's key K and wraps it to the
-// organization's key service (shareWithService). On purchase the service
+// organization's key service (forService) when it goes on sale. On purchase the service
 // wraps K again to the buyer's own public key. The buyer's browser checks
 // the artist's signatures on the manifest, opens K with its own private
 // key (openTrack) and decrypts each chunk as it streams (see /sw.js).
-import { get, put } from "../api.js";
+import { get } from "../api.js";
 import { b64, unb64, utf8, aesKey, open } from "./util.js";
 import { current } from "./keys.js";
 import { verifyManifest, openMeta, ownKey, getChunk, chunkNonce, chunkAAD } from "./files.js";
@@ -15,13 +15,12 @@ import { sealTo, openSealed } from "./wrap.js";
 const serviceAAD = (org, file) => utf8(`odrerir-service-v1|${org}|${file}`);
 const listenerAAD = (org, file, listener) => utf8(`odrerir-grant-v1|${org}|${file}|${listener}`);
 
-// shareWithService lets buyers play one of the artist's own tracks: K is
-// wrapped to the organization's service key and sent to the server.
-export async function shareWithService(f, servicePublicKey) {
+// forService wraps one of the artist's own tracks' key K to the
+// organization's service key, so buyers get it the moment they pay.
+export async function forService(f, servicePublicKey) {
   const raw = await ownKey(f);
   try {
-    const wrapped = await sealTo(servicePublicKey, raw, serviceAAD(f.org_id, f.id));
-    await put(`/me/tracks/${f.id}/service-key`, { service_key: b64(wrapped) });
+    return b64(await sealTo(servicePublicKey, raw, serviceAAD(f.org_id, f.id)));
   } finally {
     raw.fill(0);
   }

@@ -191,14 +191,19 @@ func (s *Store) ArtistTracks(ctx context.Context, artistID string) ([]ArtistTrac
 
 // PutListing offers (or changes) one of an artist's published tracks. The
 // file must be theirs and published, and the account theirs and enabled.
-func (s *Store) PutListing(ctx context.Context, l Listing) error {
-	return one(s.db.Write.Exec(ctx, `INSERT INTO listings (file_id, org_id, artist_id, title, currency, price, account_id, on_sale)
-		SELECT f.id, f.org_id, f.owner_id, $3, $4, $5, a.id, $6 FROM files f
+// ServiceKey, when given, is the track key wrapped to the key service;
+// otherwise the one saved before stays. A track is only on sale with one,
+// so a successful payment alone gives the buyer the track (ErrInvalid).
+func (s *Store) PutListing(ctx context.Context, l Listing, serviceKey []byte) error {
+	return one(s.db.Write.Exec(ctx, `INSERT INTO listings (file_id, org_id, artist_id, title, currency, price, account_id, on_sale, service_key)
+		SELECT f.id, f.org_id, f.owner_id, $3, $4, $5, a.id, $6,
+			coalesce($8, (SELECT service_key FROM listings WHERE file_id=f.id)) FROM files f
 		JOIN payment_accounts a ON a.id=$7 AND a.owner_id=f.owner_id AND NOT a.disabled
 		WHERE f.id=$1 AND f.owner_id=$2 AND f.outcome='published'
 		ON CONFLICT (file_id) DO UPDATE SET title=EXCLUDED.title, currency=EXCLUDED.currency, price=EXCLUDED.price,
-			account_id=EXCLUDED.account_id, on_sale=EXCLUDED.on_sale, updated_at=now()`,
-		l.FileID, l.ArtistID, l.Title, l.Currency, l.Price, l.OnSale, l.AccountID))
+			account_id=EXCLUDED.account_id, on_sale=EXCLUDED.on_sale,
+			service_key=EXCLUDED.service_key, updated_at=now()`,
+		l.FileID, l.ArtistID, l.Title, l.Currency, l.Price, l.OnSale, l.AccountID, serviceKey))
 }
 
 // CreateTestPayment opens a payment of the test provider.

@@ -19,6 +19,7 @@ import * as search from "./listen/search.js";
 import * as library from "./listen/library.js";
 import * as person from "./listen/person.js";
 import * as player from "./listen/player.js";
+import * as keys from "./crypto/keys.js";
 import { icon } from "./icons.js";
 
 export const state = { me: null };
@@ -39,6 +40,7 @@ const publicRoutes = {
   login: authViews.login,
   setup: authViews.setup,
   bootstrap: authViews.bootstrap,
+  join: authViews.join,
 };
 
 // Pages for signed-in users: [render, who may see it].
@@ -191,6 +193,7 @@ function shell(me, parts, content) {
 export async function logout() {
   try { await post("/auth/logout"); } catch { /* already signed out */ }
   player.stop();
+  keys.lock();
   state.me = null;
   go("#/login");
 }

@@ -45,6 +45,7 @@ type orgPolicy struct {
 	RequireMFA *bool   `json:"require_mfa" yaml:"require_mfa"`
 	RequireSSO *bool   `json:"require_sso" yaml:"require_sso"`
 	Replicate  *bool   `json:"replicate" yaml:"replicate"`
+	OpenJoin   *bool   `json:"open_registration" yaml:"open_registration"`
 }
 
 // patchOrg changes the name and the force-2FA / force-SSO policies.
@@ -78,6 +79,9 @@ func (a *API) saveOrgPolicy(r *http.Request, c *store.Context, org *store.Org, i
 	}
 	if in.RequireSSO != nil {
 		org.RequireSSO = *in.RequireSSO
+	}
+	if in.OpenJoin != nil {
+		org.OpenJoin = *in.OpenJoin
 	}
 	wasReplicated := org.Replicate
 	if in.Replicate != nil {
@@ -139,7 +143,7 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request, c *store.Contex
 		internal(w, r, err)
 		return
 	}
-	if in.Roles != nil { // otherwise the member starts as an artist
+	if in.Roles != nil { // otherwise the member starts as a listener
 		if err := a.store.SetRoles(r.Context(), u.ID, in.Roles); err != nil {
 			internal(w, r, err)
 			return

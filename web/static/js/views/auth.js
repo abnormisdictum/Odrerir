@@ -113,6 +113,37 @@ export function setup(parts) {
     }, { block: true }));
 }
 
+// join lets someone sign up to an organization that takes sign-ups. They
+// start as a listener; an administrator can give them more roles.
+export async function join(parts) {
+  const slug = parts[1] || "";
+  let org;
+  try {
+    org = await get(`/auth/join/${encodeURIComponent(slug)}`);
+  } catch (e) {
+    return centered(h("h1", {}, "Sign-ups are closed"), h("p", {}, e.message), h("a", { class: "btn", href: "#/login" }, "Sign in"));
+  }
+  centered(
+    h("h1", {}, `Join ${org.name}`),
+    h("p", { class: "muted" }, "Make an account to listen to and buy music here."),
+    form([
+      field("Your name", { name: "name", required: true, maxlength: 200, autocomplete: "name" }),
+      field("Email", { name: "email", type: "email", required: true, autocomplete: "username" }),
+      field("Password (12+ characters)", { name: "password", type: "password", required: true, minlength: 12, maxlength: 256, autocomplete: "new-password" }),
+      field("Repeat password", { name: "repeat", type: "password", required: true, autocomplete: "new-password" }),
+    ], "Create account", async (data) => {
+      if (data.password !== data.repeat) throw new Error("The passwords do not match.");
+      await post(`/auth/join/${encodeURIComponent(slug)}`, { name: data.name, email: data.email, password: data.password });
+      try {
+        await post("/auth/login", { email: data.email, password: data.password });
+      } catch {
+        throw new Error("This email already has an account. Sign in with its own password instead.");
+      }
+      await afterSignIn();
+    }, { block: true }),
+    h("p", { class: "small" }, h("a", { href: "#/login" }, "I already have an account")));
+}
+
 // bootstrap creates the first system administrator of a new server.
 export async function bootstrap() {
   const needed = await get("/auth/bootstrap").catch(() => ({}));

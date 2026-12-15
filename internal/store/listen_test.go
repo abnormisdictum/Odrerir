@@ -101,10 +101,18 @@ func TestTrackKeyGrant(t *testing.T) {
 	if err := s.CreatePaymentAccount(ctx, acct); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutListing(ctx, Listing{FileID: fileID, ArtistID: artist.ID, Title: "Song", Currency: "EUR", Price: 100, AccountID: acct.ID, OnSale: true}); err != nil {
+	l := Listing{FileID: fileID, ArtistID: artist.ID, Title: "Song", Currency: "EUR", Price: 100, AccountID: acct.ID, OnSale: true}
+	if err := s.PutListing(ctx, l, nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("on sale without a key for buyers: %v", err)
+	}
+	if err := s.PutListing(ctx, l, []byte{9}); err != nil {
 		t.Fatal(err)
 	}
-	if l, _ := s.StoreListings(ctx, ListingFilter{OrgID: org.ID}); len(l) != 1 || l[0].ArtistName != "Unnamed artist" || l[0].KeyShared {
+	l.Price = 200
+	if err := s.PutListing(ctx, l, nil); err != nil { // the saved key stays
+		t.Fatal(err)
+	}
+	if l, _ := s.StoreListings(ctx, ListingFilter{OrgID: org.ID}); len(l) != 1 || l[0].ArtistName != "Unnamed artist" || !l[0].KeyShared || l[0].Price != 200 {
 		t.Fatalf("listing %+v", l)
 	}
 	if l, _ := s.StoreListings(ctx, ListingFilter{OrgID: org.ID, Query: "son"}); len(l) != 1 {
@@ -135,18 +143,6 @@ func TestTrackKeyGrant(t *testing.T) {
 	}
 	if err := s.CreateKeys(ctx, listener.ID, UserKeys{KEMPublic: make([]byte, 1216), MLDSAPublic: make([]byte, 1952),
 		Ed25519Public: make([]byte, 32), PrivateBundle: []byte{1}}); err != nil {
-		t.Fatal(err)
-	}
-	if w := waitingFor(); w != "artist" {
-		t.Fatalf("waiting for %q", w)
-	}
-	if g, _ := s.WaitingGrants(ctx, "", fileID, 10); len(g) != 0 {
-		t.Fatal("a grant is ready before the artist shared the key")
-	}
-	if err := s.SetServiceKey(ctx, listener.ID, fileID, []byte{9}); !errors.Is(err, ErrNotFound) {
-		t.Fatal("someone else shared the artist's key")
-	}
-	if err := s.SetServiceKey(ctx, artist.ID, fileID, []byte{9}); err != nil {
 		t.Fatal(err)
 	}
 	g, err := s.WaitingGrants(ctx, listener.ID, "", 10)

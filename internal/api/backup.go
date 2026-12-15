@@ -43,7 +43,7 @@ func sendBackup(w http.ResponseWriter, name string, data []byte) {
 
 // orgBackup describes one organization, collecting its SSO secret.
 func (a *API) orgBackup(r *http.Request, o store.Org, sec *backup.Secrets) (backup.Organization, error) {
-	out := backup.Organization{Slug: o.Slug, Name: o.Name, RequireMFA: o.RequireMFA, RequireSSO: o.RequireSSO, Replicate: o.Replicate}
+	out := backup.Organization{Slug: o.Slug, Name: o.Name, RequireMFA: o.RequireMFA, RequireSSO: o.RequireSSO, Replicate: o.Replicate, OpenJoin: o.OpenJoin}
 	if g, v, err := a.currentWorkflow(r.Context(), o.ID, false); err != nil {
 		return out, err
 	} else if v > 0 {
@@ -229,7 +229,7 @@ func (a *API) restoreOrg(r *http.Request, c *store.Context, org *store.Org, b ba
 			return err
 		}
 	}
-	if err := a.saveOrgPolicy(r, c, org, orgPolicy{Name: &b.Name, RequireMFA: &b.RequireMFA, RequireSSO: &b.RequireSSO, Replicate: &b.Replicate}); err != nil {
+	if err := a.saveOrgPolicy(r, c, org, orgPolicy{Name: &b.Name, RequireMFA: &b.RequireMFA, RequireSSO: &b.RequireSSO, Replicate: &b.Replicate, OpenJoin: &b.OpenJoin}); err != nil {
 		return err
 	}
 	grants, err := a.restoreGroups(r, org.ID, b)

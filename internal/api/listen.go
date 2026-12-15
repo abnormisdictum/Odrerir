@@ -63,37 +63,18 @@ func (a *API) serviceKey(w http.ResponseWriter, r *http.Request, c *store.Contex
 	writeJSON(w, http.StatusOK, map[string][]byte{"kem_public": pub})
 }
 
-// putServiceKey stores a listed track's key, wrapped to the service key
-// by the artist's browser, then gives waiting buyers their keys.
-func (a *API) putServiceKey(w http.ResponseWriter, r *http.Request, c *store.Context) {
-	var in struct {
-		ServiceKey []byte `json:"service_key"`
+// checkServiceKey checks a track key the artist's browser wrapped to the
+// organization's key service.
+func (a *API) checkServiceKey(r *http.Request, org, file string, wrapped []byte) error {
+	if len(wrapped) > 4096 {
+		return userError("The track key is not valid.")
 	}
-	if !decode(w, r, &in) {
-		return
-	}
-	org, file := *c.User.OrgID, r.PathValue("id")
-	if len(in.ServiceKey) == 0 || len(in.ServiceKey) > 4096 {
-		fail(w, http.StatusBadRequest, "The track key is not valid.")
-		return
-	}
-	if err := a.keys.Check(r.Context(), org, file, in.ServiceKey); errors.Is(err, keyservice.ErrNotConfigured) {
-		fail(w, http.StatusServiceUnavailable, "Playback for buyers is switched off on this server.")
-		return
+	if err := a.keys.Check(r.Context(), org, file, wrapped); errors.Is(err, keyservice.ErrNotConfigured) {
+		return userError("Playback for buyers is switched off on this server.")
 	} else if err != nil {
-		fail(w, http.StatusBadRequest, "The track key does not open with this organization's key service.")
-		return
+		return userError("The track key does not open with this organization's key service.")
 	}
-	if err := a.store.SetServiceKey(r.Context(), c.User.ID, file, in.ServiceKey); errors.Is(err, store.ErrNotFound) {
-		fail(w, http.StatusNotFound, "Put the track on sale first.")
-		return
-	} else if err != nil {
-		internal(w, r, err)
-		return
-	}
-	a.audit(r, &org, &c.User.ID, "track_key.shared", file)
-	a.grantWaiting(r.Context(), "", file)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	return nil
 }
 
 // libraryTrack is what the caller's player needs to open a track they

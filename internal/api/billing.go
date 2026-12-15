@@ -243,12 +243,15 @@ func (a *API) myTracks(w http.ResponseWriter, r *http.Request, c *store.Context)
 }
 
 // putListing puts one of the artist's published tracks on sale (or off).
+// To go on sale it needs the track key wrapped to the key service, sent
+// now or before, so a successful payment alone gives buyers the track.
 func (a *API) putListing(w http.ResponseWriter, r *http.Request, c *store.Context) {
 	var in struct {
-		Title     string `json:"title"`
-		Price     string `json:"price"`
-		AccountID string `json:"account_id"`
-		OnSale    bool   `json:"on_sale"`
+		Title      string `json:"title"`
+		Price      string `json:"price"`
+		AccountID  string `json:"account_id"`
+		OnSale     bool   `json:"on_sale"`
+		ServiceKey []byte `json:"service_key"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -290,15 +293,35 @@ func (a *API) putListing(w http.ResponseWriter, r *http.Request, c *store.Contex
 	}
 	l := store.Listing{FileID: r.PathValue("id"), ArtistID: c.User.ID, Title: in.Title, Currency: s.Currency, Price: price,
 		AccountID: acct.ID, OnSale: in.OnSale}
-	if err := a.store.PutListing(r.Context(), l); errors.Is(err, store.ErrNotFound) {
-		fail(w, http.StatusBadRequest, "Only your own published tracks can be sold.")
-		return
-	} else if err != nil {
-		internal(w, r, err)
+	if in.ServiceKey != nil {
+		if err := a.checkServiceKey(r, *c.User.OrgID, l.FileID, in.ServiceKey); err != nil {
+			failErr(w, r, err)
+			return
+		}
+	}
+	if !a.saveListing(w, r, l, in.ServiceKey) {
 		return
 	}
 	a.audit(r, c.User.OrgID, &c.User.ID, "listing.saved", l.FileID+" "+money.Format(price, s.Currency)+" "+s.Currency)
+	if in.ServiceKey != nil {
+		a.audit(r, c.User.OrgID, &c.User.ID, "track_key.shared", l.FileID)
+		a.grantWaiting(r.Context(), "", l.FileID) // anyone who bought it before
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// saveListing stores a listing and answers its refusals.
+func (a *API) saveListing(w http.ResponseWriter, r *http.Request, l store.Listing, serviceKey []byte) bool {
+	err := a.store.PutListing(r.Context(), l, serviceKey)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		fail(w, http.StatusBadRequest, "Only your own published tracks can be sold.")
+	case errors.Is(err, store.ErrInvalid):
+		fail(w, http.StatusBadRequest, "Unlock the track for buyers before putting it on sale.")
+	case err != nil:
+		internal(w, r, err)
+	}
+	return err == nil
 }
 
 // validText allows printable text up to max characters, with no control
