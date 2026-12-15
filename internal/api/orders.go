@@ -81,42 +81,15 @@ func (a *API) buy(w http.ResponseWriter, r *http.Request, c *store.Context) {
 	if !decode(w, r, &in) {
 		return
 	}
-	org := *c.User.OrgID
-	s, err := a.billingOf(r, org)
-	if err != nil {
-		internal(w, r, err)
-		return
-	}
-	l, err := a.store.SaleListing(r.Context(), org, in.FileID)
+	s, err := a.saleOf(r, c, in.FileID)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(w, http.StatusNotFound, "This track is not for sale.")
 		return
 	} else if err != nil {
-		internal(w, r, err)
+		failErr(w, r, err)
 		return
 	}
-	if l.ArtistID == c.User.ID {
-		fail(w, http.StatusBadRequest, "This is your own track.")
-		return
-	}
-	q, err := s.Quote(l.Price, l.Currency)
-	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	acct, p, creds, err := a.openAccount(r.Context(), l.AccountID)
-	if err != nil {
-		internal(w, r, err)
-		return
-	}
-	if err := providerUsable(s, acct.Provider, acct.Live); err != nil || !payments.Supports(p, q.Currency) {
-		fail(w, http.StatusBadRequest, "This track can't be bought right now: the artist's payment account isn't allowed here.")
-		return
-	}
-	rule, _ := json.Marshal(q.Rule)
-	o, err := a.store.CreateOrder(r.Context(), store.Order{OrgID: org, ListenerID: c.User.ID, ArtistID: l.ArtistID, FileID: l.FileID,
-		Title: l.Title, Currency: q.Currency, Price: q.Price, Fee: q.Fee, Total: q.Total, FeeRule: rule, AccountID: acct.ID,
-		Provider: acct.Provider, Live: acct.Live})
+	o, err := a.store.CreateOrder(r.Context(), s.order(c.User.ID))
 	if errors.Is(err, store.ErrOwned) {
 		fail(w, http.StatusConflict, "You already own this track.")
 		return
@@ -124,23 +97,86 @@ func (a *API) buy(w http.ResponseWriter, r *http.Request, c *store.Context) {
 		internal(w, r, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	back := a.publicURL() + "/pay/return/" + o.ID
-	sess, err := p.Start(ctx, creds, payments.Checkout{OrderID: o.ID, Description: l.Title + " by " + l.ArtistName,
-		Currency: q.Currency, Amount: q.Total, ReturnURL: back, CancelURL: back, NotifyURL: a.notifyURL(acct.ID)})
-	if err != nil {
-		slog.Warn("checkout did not open", "order", o.ID, "provider", acct.Provider, "err", err)
-		a.store.OrderFailed(r.Context(), o.ID, "The checkout could not open.")
+	url, err := a.openCheckout(r, o, s)
+	if errors.Is(err, errNoCheckout) {
 		fail(w, http.StatusBadGateway, "The payment provider did not open a checkout. Please try again later.")
 		return
-	}
-	if err := a.store.OrderStarted(r.Context(), o.ID, sess.Ref); err != nil {
+	} else if err != nil {
 		internal(w, r, err)
 		return
 	}
-	a.audit(r, &org, &c.User.ID, "order.started", o.ID)
-	writeJSON(w, http.StatusOK, map[string]string{"order_id": o.ID, "redirect_url": sess.RedirectURL})
+	a.audit(r, c.User.OrgID, &c.User.ID, "order.started", o.ID)
+	writeJSON(w, http.StatusOK, map[string]string{"order_id": o.ID, "redirect_url": url})
+}
+
+// sale is everything needed to sell one listing to one listener.
+type sale struct {
+	listing *store.Listing
+	quote   billing.Quote
+	acct    *store.PaymentAccount
+	p       payments.Provider
+	creds   payments.Credentials
+}
+
+// saleOf prices a track for the caller and opens the artist's payment
+// account. Problems the listener should hear about are userErrors; a
+// track that is not on sale is store.ErrNotFound.
+func (a *API) saleOf(r *http.Request, c *store.Context, fileID string) (*sale, error) {
+	org := *c.User.OrgID
+	s, err := a.billingOf(r, org)
+	if err != nil {
+		return nil, err
+	}
+	l, err := a.store.SaleListing(r.Context(), org, fileID)
+	if err != nil {
+		return nil, err
+	}
+	if l.ArtistID == c.User.ID {
+		return nil, userError("This is your own track.")
+	}
+	q, err := s.Quote(l.Price, l.Currency)
+	if err != nil {
+		return nil, userError(err.Error())
+	}
+	acct, p, creds, err := a.openAccount(r.Context(), l.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	if err := providerUsable(s, acct.Provider, acct.Live); err != nil || !payments.Supports(p, q.Currency) {
+		return nil, userError("This track can't be bought right now: the artist's payment account isn't allowed here.")
+	}
+	return &sale{listing: l, quote: q, acct: acct, p: p, creds: creds}, nil
+}
+
+// order is the new order for listenerID.
+func (s *sale) order(listenerID string) store.Order {
+	l, q := s.listing, s.quote
+	rule, _ := json.Marshal(q.Rule)
+	return store.Order{OrgID: l.OrgID, ListenerID: listenerID, ArtistID: l.ArtistID, FileID: l.FileID,
+		Title: l.Title, Currency: q.Currency, Price: q.Price, Fee: q.Fee, Total: q.Total, FeeRule: rule, AccountID: s.acct.ID,
+		Provider: s.acct.Provider, Live: s.acct.Live}
+}
+
+// errNoCheckout means the payment provider did not open a checkout.
+var errNoCheckout = errors.New("checkout did not open")
+
+// openCheckout asks the provider for a checkout for o and returns its
+// address. If the provider fails, the order is marked failed.
+func (a *API) openCheckout(r *http.Request, o *store.Order, s *sale) (string, error) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	back := a.publicURL() + "/pay/return/" + o.ID
+	sess, err := s.p.Start(ctx, s.creds, payments.Checkout{OrderID: o.ID, Description: s.listing.Title + " by " + s.listing.ArtistName,
+		Currency: s.quote.Currency, Amount: s.quote.Total, ReturnURL: back, CancelURL: back, NotifyURL: a.notifyURL(s.acct.ID)})
+	if err != nil {
+		slog.Warn("checkout did not open", "order", o.ID, "provider", s.acct.Provider, "err", err)
+		a.store.OrderFailed(r.Context(), o.ID, "The checkout could not open.")
+		return "", errNoCheckout
+	}
+	if err := a.store.OrderStarted(r.Context(), o.ID, sess.Ref); err != nil {
+		return "", err
+	}
+	return sess.RedirectURL, nil
 }
 
 // confirm asks the provider about a pending order and acts on the answer.

@@ -69,24 +69,35 @@ func serve() error {
 	}
 	webTLS := webtls.New(certCache{st, box})
 	a := api.New(api.Options{Store: st, Box: box, Files: files, TLS: webTLS, Bundled: bundledBackup(cfg), Bootstrap: bootstrap})
-	if err := a.Apply(ctx, server); err != nil {
-		// Never lock people out: fall back to the self-made certificate
-		// and no backup store, so the settings can be repaired.
-		slog.Error("saved server settings could not be applied; using defaults", "err", err)
-		if err := a.Apply(ctx, settings.Defaults(server.PublicURL)); err != nil {
-			return err
-		}
+	if err := applyOrDefaults(ctx, a, server); err != nil {
+		return err
 	}
+	startBackground(ctx, st, files, a)
+	srv := newHTTPServer(cfg.Listen, a.Handler(web.Static()), webTLS.ServerConfig())
+	go shutdownOnCancel(ctx, srv)
+	slog.Info("listening", "addr", cfg.Listen, "url", server.PublicURL, "pq_only", server.PQOnly)
+	if err := srv.ListenAndServeTLS("", ""); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// startBackground starts the jobs that run beside the web server until
+// ctx ends: backup copies, cleanup and payment checks.
+func startBackground(ctx context.Context, st *store.Store, files *storage.Storage, a *api.API) {
 	replication.EnsureBuckets(ctx, st, files)
 	go replication.Run(ctx, st, files, 30*time.Second)
-
 	go cleanup(ctx, st, a)
 	go a.CheckPayments(ctx, time.Minute)
+}
 
-	srv := &http.Server{
-		Addr:              cfg.Listen,
-		Handler:           a.Handler(web.Static()),
-		TLSConfig:         webTLS.ServerConfig(),
+// newHTTPServer returns the HTTPS server, with time and size limits so
+// slow or oversized requests cannot tie it up.
+func newHTTPServer(addr string, h http.Handler, tc *tls.Config) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		TLSConfig:         tc,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -94,15 +105,23 @@ func serve() error {
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          log.New(tlsErrorFilter{}, "", 0),
 	}
-	go func() {
-		<-ctx.Done()
-		shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		srv.Shutdown(shut)
-	}()
-	slog.Info("listening", "addr", cfg.Listen, "url", server.PublicURL, "pq_only", server.PQOnly)
-	if err := srv.ListenAndServeTLS("", ""); !errors.Is(err, http.ErrServerClosed) {
-		return err
+}
+
+// shutdownOnCancel stops srv gracefully once ctx ends.
+func shutdownOnCancel(ctx context.Context, srv *http.Server) {
+	<-ctx.Done()
+	shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	srv.Shutdown(shut)
+}
+
+// applyOrDefaults applies the saved server settings. If they cannot be
+// applied it never locks people out: it falls back to the self-made
+// certificate and no backup store, so the settings can be repaired.
+func applyOrDefaults(ctx context.Context, a *api.API, server settings.Server) error {
+	if err := a.Apply(ctx, server); err != nil {
+		slog.Error("saved server settings could not be applied; using defaults", "err", err)
+		return a.Apply(ctx, settings.Defaults(server.PublicURL))
 	}
 	return nil
 }

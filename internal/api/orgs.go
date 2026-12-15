@@ -159,14 +159,17 @@ func (a *API) respondWithSetupLink(w http.ResponseWriter, r *http.Request, u *st
 	writeJSON(w, http.StatusOK, map[string]any{"user": u, "setup_url": a.setupURL(tok)})
 }
 
+// userPatch is a change to a member; nil fields stay as they are.
+type userPatch struct {
+	Role     *string
+	Roles    *[]string
+	Groups   *[]string
+	Disabled *bool
+}
+
 // patchUser changes a member's role or disables them.
 func (a *API) patchUser(w http.ResponseWriter, r *http.Request, c *store.Context) {
-	var in struct {
-		Role     *string
-		Roles    *[]string
-		Groups   *[]string
-		Disabled *bool
-	}
+	var in userPatch
 	if !decode(w, r, &in) {
 		return
 	}
@@ -184,47 +187,59 @@ func (a *API) patchUser(w http.ResponseWriter, r *http.Request, c *store.Context
 		fail(w, http.StatusForbidden, "Only a system administrator can change a system administrator.")
 		return
 	}
-	if in.Role != nil {
-		if !auth.ValidOrgRole(*in.Role) {
-			fail(w, http.StatusBadRequest, "Unknown role.")
-			return
-		}
-		u.Role = *in.Role
-	}
-	if in.Disabled != nil {
-		u.Disabled = *in.Disabled
-	}
-	if in.Roles != nil && !validRoles(*in.Roles) {
-		fail(w, http.StatusBadRequest, "Unknown role.")
+	if err := a.checkUserPatch(r, orgID, in); err != nil {
+		failErr(w, r, err)
 		return
 	}
-	if in.Groups != nil && !a.validGroupIDs(r, orgID, *in.Groups) {
-		fail(w, http.StatusBadRequest, "Unknown group.")
-		return
-	}
-	if err := a.store.UpdateUser(r.Context(), orgID, id, u.Role, u.Disabled); err != nil {
+	if err := a.applyUserPatch(r, u, in); err != nil {
 		internal(w, r, err)
 		return
-	}
-	if in.Roles != nil {
-		if err := a.store.SetRoles(r.Context(), id, *in.Roles); err != nil {
-			internal(w, r, err)
-			return
-		}
-		u.Roles = slices.Sorted(slices.Values(*in.Roles))
-	}
-	if in.Groups != nil {
-		if err := a.store.SetGroups(r.Context(), id, *in.Groups); err != nil {
-			internal(w, r, err)
-			return
-		}
-		u.Groups = slices.Sorted(slices.Values(*in.Groups))
 	}
 	if u.Disabled {
 		a.store.DeleteUserSessions(r.Context(), id, "")
 	}
 	a.audit(r, &orgID, &c.User.ID, "user.updated", u.Email)
 	writeJSON(w, http.StatusOK, u)
+}
+
+// checkUserPatch refuses unknown roles and groups.
+func (a *API) checkUserPatch(r *http.Request, orgID string, in userPatch) error {
+	if in.Role != nil && !auth.ValidOrgRole(*in.Role) {
+		return userError("Unknown role.")
+	}
+	if in.Roles != nil && !validRoles(*in.Roles) {
+		return userError("Unknown role.")
+	}
+	if in.Groups != nil && !a.validGroupIDs(r, orgID, *in.Groups) {
+		return userError("Unknown group.")
+	}
+	return nil
+}
+
+// applyUserPatch saves a checked change and updates u to match.
+func (a *API) applyUserPatch(r *http.Request, u *store.User, in userPatch) error {
+	if in.Role != nil {
+		u.Role = *in.Role
+	}
+	if in.Disabled != nil {
+		u.Disabled = *in.Disabled
+	}
+	if err := a.store.UpdateUser(r.Context(), *u.OrgID, u.ID, u.Role, u.Disabled); err != nil {
+		return err
+	}
+	if in.Roles != nil {
+		if err := a.store.SetRoles(r.Context(), u.ID, *in.Roles); err != nil {
+			return err
+		}
+		u.Roles = slices.Sorted(slices.Values(*in.Roles))
+	}
+	if in.Groups != nil {
+		if err := a.store.SetGroups(r.Context(), u.ID, *in.Groups); err != nil {
+			return err
+		}
+		u.Groups = slices.Sorted(slices.Values(*in.Groups))
+	}
+	return nil
 }
 
 // resetPassword signs the user out everywhere and makes a new set-password link.
