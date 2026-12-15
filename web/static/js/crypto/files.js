@@ -221,6 +221,18 @@ export async function reviewDetails(f) {
 // downloadForReview fetches and decrypts a file shared with a reviewer.
 export const downloadForReview = (f, onProgress) => fetchFile(f, signerOf(f), `/api/v1/reviews/${f.id}`, onProgress);
 
+// openForPlay opens one of the person's own files (or, with review set,
+// a file shared with them for review) for the player, which streams and
+// decrypts it chunk by chunk like a bought track (see /sw.js).
+export async function openForPlay(f, review = false) {
+  const { m, K, meta } = await openManifest(f, unlockedKeys(), review ? signerOf(f) : null);
+  return {
+    id: f.id, org: m.org_id, key: K, chunkSize: m.chunk_size, count: m.chunk_count,
+    size: meta.size, type: meta.type || "application/octet-stream",
+    base: review ? `/api/v1/reviews/${f.id}` : `/api/v1/me/files/${f.id}`,
+  };
+}
+
 const signerOf = (f) => ({ mldsa: unb64(f.owner_mldsa_public), ed: unb64(f.owner_ed25519_public) });
 
 async function fetchFile(f, signer, base, onProgress = () => {}) {

@@ -1,6 +1,7 @@
 // The player bar at the bottom of every page. It lives outside the page
 // area, so music keeps playing while the person moves around. It plays a
-// queue of tracks from the listener's library, streaming and decrypting
+// queue of tracks (from the listener's library, or the person's own files
+// and files they review), streaming and decrypting
 // them chunk by chunk through the service worker (or, where there is
 // none, decrypting each track in the page first).
 //
@@ -17,20 +18,33 @@ import { cover } from "./parts.js";
 
 const st = { me: null, queue: [], index: -1, track: null, blob: null, seeking: false, loading: 0, blessed: false };
 const watchers = new Set();
-const opened = new Map(); // file id -> Promise of the opened track (its key), for this page only
+const opened = new Map(); // item key -> Promise of the opened track (its key), for this page only
 let audio, ui;
 
 const canListen = () => Boolean(st.me && (st.me.features || []).includes("listen"));
 
-// mount shows the player for people who may listen, and starts the worker.
+// mount shows the player for people who may listen (and for anyone while
+// something plays), and starts the worker.
 export function mount(me) {
+  const other = st.me && st.me.user.id !== me.user.id;
   st.me = me;
+  if (other) stop();
+  if (canListen() || st.queue.length) show();
+  else hide();
+}
+
+function show() {
   const root = document.getElementById("player");
-  if (!canListen()) { stop(); root.hidden = true; return; }
+  if (!ui) build(root);
   root.hidden = false;
   document.body.classList.add("has-player");
-  if (!ui) build(root);
   stream.start();
+}
+
+function hide() {
+  document.body.classList.remove("has-player");
+  const root = document.getElementById("player");
+  if (root) root.hidden = true;
 }
 
 // stop ends playback and forgets every key (on sign-out).
@@ -41,28 +55,31 @@ export function stop() {
   stream.forget();
   opened.clear();
   Object.assign(st, { queue: [], index: -1, track: null });
-  document.body.classList.remove("has-player");
-  const root = document.getElementById("player");
-  if (root) root.hidden = true;
+  hide();
   if (ui) render();
 }
 
-// opening opens a track's key once per page.
-function opening(fileID) {
-  if (!opened.has(fileID)) {
-    const p = openTrack(fileID, st.me.user.id);
-    p.catch(() => opened.delete(fileID));
-    opened.set(fileID, p);
+// opening opens a track's key once per page. An item with its own open()
+// (an own file, a file under review) opens that way; others are bought
+// tracks in the library.
+function opening(item) {
+  const k = (item.open ? "own:" : "") + item.file_id;
+  if (!opened.has(k)) {
+    const p = item.open ? item.open() : openTrack(item.file_id, st.me.user.id);
+    p.catch(() => opened.delete(k));
+    opened.set(k, p);
   }
-  return opened.get(fileID);
+  return opened.get(k);
 }
 
 // prepare gets a track ready to play at once: called when the pointer
-// reaches a play button, and for the next track in the queue.
-export async function prepare(fileID) {
-  if (!fileID || !canListen() || !keys.isUnlocked()) return;
+// reaches a play button, and for the next track in the queue. It takes an
+// item like play() does, or a library file id.
+export async function prepare(item) {
+  if (typeof item === "string") item = { file_id: item };
+  if (!item?.file_id || !st.me || (!item.open && !canListen()) || !keys.isUnlocked()) return;
   try {
-    const t = await opening(fileID);
+    const t = await opening(item);
     if (await stream.start()) {
       await stream.offer(t);
       stream.prefetch(t.id);
@@ -70,10 +87,12 @@ export async function prepare(fileID) {
   } catch { /* it is tried again on play */ }
 }
 
-// play plays items (library entries: file_id, title, artist_name, artist_id)
-// starting at index. Call it straight from a click, so the browser lets
-// the player start sound.
+// play plays items (file_id, title, artist_name, and optionally artist_id,
+// href for the title's link, and open() for a file that is not a bought
+// track) starting at index. Call it straight from a click, so the browser
+// lets the player start sound.
 export function play(items, index = 0) {
+  show();
   bless();
   st.queue = items;
   return load(index);
@@ -117,7 +136,7 @@ async function load(i) {
   render(item, true);
   try {
     if (!keys.isUnlocked() && !(await askUnlock())) { if (!stale()) render(item); return; }
-    const t = await opening(item.file_id);
+    const t = await opening(item);
     if (stale()) return;
     let src;
     if (await stream.start()) {
@@ -136,7 +155,7 @@ async function load(i) {
     media(item);
     await audio.play();
     st.blessed = true;
-    prepare(st.queue[i + 1]?.file_id);
+    prepare(st.queue[i + 1]);
   } catch (e) {
     if (stale()) return;
     render(item);
@@ -285,6 +304,7 @@ function progress() {
 function render(item = st.queue[st.index], loading = false) {
   fill(ui.cover, item ? cover(item.file_id, "small") : null);
   ui.title.textContent = item ? item.title : "Nothing playing";
+  ui.title.setAttribute("href", item?.href || "#/library");
   ui.artist.textContent = item ? (loading ? "Opening…" : item.artist_name) : "Choose a track in your library";
   if (item?.artist_id) ui.artist.setAttribute("href", `#/people/${item.artist_id}`); else ui.artist.removeAttribute("href");
   ui.prev.disabled = !item;

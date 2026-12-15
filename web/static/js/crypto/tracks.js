@@ -48,7 +48,7 @@ export async function openTrack(fileID, listenerID) {
   raw.fill(0);
   const meta = await openMeta(K, t.file_id, m);
   return {
-    id: t.file_id, org: t.org_id, key: K, chunkSize: m.chunk_size, count: m.chunk_count,
+    id: t.file_id, org: t.org_id, key: K, chunkSize: m.chunk_size, count: m.chunk_count, base: `/api/v1/me/library/${t.file_id}`,
     size: meta.size, type: meta.type || "application/octet-stream",
     title: t.title, artist: t.artist_name, artistID: t.owner_id,
   };
@@ -57,7 +57,7 @@ export async function openTrack(fileID, listenerID) {
 // wholeTrack decrypts a whole track into a Blob, for browsers that cannot
 // stream it through the service worker. Chunks are fetched a few at a time.
 export async function wholeTrack(t) {
-  const base = `/api/v1/me/library/${t.id}`;
+  const base = t.base;
   const parts = new Array(t.count);
   let next = 0;
   const worker = async () => {

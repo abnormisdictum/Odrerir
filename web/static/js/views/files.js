@@ -6,6 +6,7 @@ import * as keys from "../crypto/keys.js";
 import * as files from "../crypto/files.js";
 import { get } from "../api.js";
 import { timeline, statusBadge } from "./runs.js";
+import * as player from "../listen/player.js";
 
 export async function page() {
   const body = h("div", { class: "stack" });
@@ -91,17 +92,19 @@ function size(n) {
 
 async function listCard(render) {
   const list = await files.list();
-  const player = h("div", { class: "stack" });
-  const rows = list.map((f) => fileRow(f, player, render));
+  // Every file that opened plays in the player bar, one after another,
+  // streamed and decrypted chunk by chunk.
+  const playable = list.filter((f) => !f.problem);
+  const items = playable.map((f) => ({ file_id: f.id, title: f.name, artist_name: "My files", href: "#/files", open: () => files.openForPlay(f) }));
+  const rows = list.map((f) => fileRow(f, items, playable.indexOf(f), render));
   return h("section", { class: "card stack" },
     h("h2", {}, "Your files"),
-    player,
     list.length
       ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Size"), h("th", {}, "Status"), h("th", {}, "Added"), h("th", {}, ""))), h("tbody", {}, rows))
       : h("p", { class: "muted" }, "No files yet."));
 }
 
-function fileRow(f, player, render) {
+function fileRow(f, items, index, render) {
   const bar = progress();
   const busy = async (btn, fn) => {
     btn.disabled = true;
@@ -109,12 +112,9 @@ function fileRow(f, player, render) {
     try { await fn(); } catch (e) { toast(e.message); } finally { btn.disabled = false; bar.hidden = true; }
   };
   const fetchBlob = () => files.download(f, (d, t) => { bar.value = d / t; });
-  const play = h("button", { class: "btn secondary small", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
-    const url = URL.createObjectURL(await fetchBlob());
-    const audio = h("audio", { controls: true, src: url, autoplay: true });
-    audio.addEventListener("emptied", () => URL.revokeObjectURL(url), { once: true });
-    player.replaceChildren(h("p", { class: "small" }, "Playing ", h("strong", {}, f.name)), audio);
-  }) }, "Play");
+  const warm = () => index >= 0 && player.prepare(items[index]);
+  const play = h("button", { class: "btn secondary small", type: "button", onpointerenter: warm, onfocus: warm,
+    onclick: () => player.play(items, index) }, "Play");
   const save = h("button", { class: "btn secondary small", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
     const url = URL.createObjectURL(await fetchBlob());
     const a = h("a", { href: url, download: f.name });

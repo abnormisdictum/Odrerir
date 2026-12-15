@@ -31,9 +31,10 @@ Uploads not finished in time (24 hours by default; set in the workflow) are dele
 
 - The browser checks the manifest's signatures against the person's **own unlocked keys**, not keys the server supplies, so the server cannot swap in a manifest.
 - It unwraps K, fetches the chunks and decrypts each one. Any changed, missing, reordered or extra chunk fails decryption.
-- The decrypted file is handed to the browser's audio player or saved under its original name. The page's security policy allows audio only from such in-page (`blob:`) sources.
+- **Play** (and **Listen** on Reviews) uses the player bar at the bottom of the page, like bought tracks: the service worker streams the file and decrypts only the chunks being played, so it starts at once and seeks instantly (see [listening](listening.md)). Several files play one after another.
+- **Download** decrypts the whole file in the page and saves it under its original name.
 
 ## Not yet built
 
 - A/B watermark variants (the nonce already reserves the variant byte).
-- Streaming playback of one's own files before the whole file has downloaded, and saving very large files straight to disk. (Bought tracks already stream; see [listening](listening.md).)
+- Saving very large files straight to disk.
