@@ -9,12 +9,14 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abnormisdictum/odrerir/internal/billing"
 	"github.com/abnormisdictum/odrerir/internal/db"
 	"github.com/abnormisdictum/odrerir/internal/password"
+	"github.com/abnormisdictum/odrerir/internal/ratelimit"
 	"github.com/abnormisdictum/odrerir/internal/secretbox"
 	"github.com/abnormisdictum/odrerir/internal/settings"
 	"github.com/abnormisdictum/odrerir/internal/storage"
@@ -71,7 +73,16 @@ func newEnv(t *testing.T) *env {
 // call sends a same-site JSON request, signed in with cookie when it is
 // not empty.
 func (e *env) call(method, path, cookie, body string) *httptest.ResponseRecorder {
+	return e.callFrom("", method, path, cookie, body)
+}
+
+// callFrom is call as passed on by a reverse proxy for the visitor at
+// forwardedFor (empty: a direct request).
+func (e *env) callFrom(forwardedFor, method, path, cookie, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if forwardedFor != "" {
+		r.Header.Set("X-Forwarded-For", forwardedFor)
+	}
 	r.Header.Set("Origin", site)
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
@@ -107,6 +118,15 @@ func (e *env) member(orgID, name string) *store.User {
 func (e *env) listener(orgID, name string) *store.User {
 	u := e.member(orgID, name)
 	if err := e.st.SetRoles(e.ctx, u.ID, []string{"artist", "listener"}); err != nil {
+		e.t.Fatal(err)
+	}
+	return u
+}
+
+// sysadmin makes u a system administrator (with 2FA set up, which they
+// always need).
+func (e *env) sysadmin(u *store.User) *store.User {
+	if _, err := e.pool.Exec(e.ctx, "UPDATE users SET is_sysadmin=true, totp_secret_enc='\\x01' WHERE id=$1", u.ID); err != nil {
 		e.t.Fatal(err)
 	}
 	return u
@@ -184,6 +204,51 @@ func TestSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, login(u.Email, "correct horse battery"), 401, "disabled account")
+}
+
+func TestLockoutIsPerVisitor(t *testing.T) {
+	e := newEnv(t)
+	e.a.authLimit = ratelimit.New(1000, time.Millisecond) // this test is about the lockout, not the rate limit
+	// Every test request comes from 192.0.2.1: make it the reverse proxy.
+	s := settings.Defaults(site)
+	s.Proxies = []string{"192.0.2.1"}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.a.Apply(e.ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	org, admin := e.org()
+	u := e.member(org.ID, "Listener")
+	if err := e.st.SetPassword(e.ctx, u.ID, password.Hash("correct horse battery")); err != nil {
+		t.Fatal(err)
+	}
+	login := func(from, pw string) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(map[string]string{"email": u.Email, "password": pw})
+		return e.callFrom(from, "POST", "/api/v1/auth/login", "", string(b))
+	}
+	const stranger, owner = "198.51.100.66", "203.0.113.7"
+	for i := 0; i < 10; i++ {
+		want(t, login(stranger, "a wrong guess here"), 401, "wrong guess")
+	}
+	want(t, login(stranger, "correct horse battery"), 401, "the guesser is locked out")
+	want(t, login(owner, "correct horse battery"), 200, "the owner, from elsewhere, is not")
+	// A stranger writing their own X-Forwarded-For entry gains nothing: the
+	// proxy appends the real address, and that is the one that counts.
+	want(t, login("203.0.113.7, "+stranger, "correct horse battery"), 401, "spoofed forwarded address")
+
+	// The settings page shows what a request looks like, to help set this up.
+	w := e.callFrom(owner, "GET", "/api/v1/system/server", e.signIn(e.sysadmin(admin)), "")
+	want(t, w, 200, "server settings")
+	if !strings.Contains(w.Body.String(), `"seen_as":"`+owner+`"`) || !strings.Contains(w.Body.String(), `"request_from":"192.0.2.1"`) {
+		t.Fatalf("addresses: %s", w.Body.String())
+	}
+
+	// A new password clears every lockout.
+	if err := e.st.SetPassword(e.ctx, u.ID, password.Hash("correct horse battery")); err != nil {
+		t.Fatal(err)
+	}
+	want(t, login(stranger, "correct horse battery"), 200, "after a password reset")
 }
 
 func TestFirstSysadmin(t *testing.T) {

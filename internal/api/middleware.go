@@ -5,12 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
 	"github.com/abnormisdictum/odrerir/internal/auth"
+	"github.com/abnormisdictum/odrerir/internal/clientip"
 	"github.com/abnormisdictum/odrerir/internal/store"
 )
 
@@ -67,7 +68,7 @@ func (a *API) limitByIP(next http.Handler) http.Handler {
 		if isChunkPath(r.URL.Path) {
 			limit = a.chunkLimit // a large file is many small requests
 		}
-		if !limit.Allow(clientIP(r)) {
+		if !limit.Allow(clientKey(r)) {
 			fail(w, http.StatusTooManyRequests, "Too many requests. Please slow down.")
 			return
 		}
@@ -100,12 +101,40 @@ func logRequests(next http.Handler) http.Handler {
 	})
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+type ipKey struct{}
+
+// realIP works out the visitor's address once, believing X-Forwarded-For
+// only from the trusted reverse proxies (Server settings), and keeps it
+// with the request for the limits, the log and the audit trail.
+func (a *API) realIP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip := clientip.Of(r, *a.proxies.Load())
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ipKey{}, ip)))
+	})
+}
+
+// clientAddr is the visitor's address as realIP found it.
+func clientAddr(r *http.Request) netip.Addr {
+	if ip, ok := r.Context().Value(ipKey{}).(netip.Addr); ok {
+		return ip
 	}
-	return host
+	return clientip.Of(r, nil)
+}
+
+// clientIP is the visitor's address as text, for logs and records.
+func clientIP(r *http.Request) string {
+	if ip := clientAddr(r); ip.IsValid() {
+		return ip.String()
+	}
+	return r.RemoteAddr
+}
+
+// clientKey is what rate limits and sign-in lockouts count by.
+func clientKey(r *http.Request) string {
+	if ip := clientAddr(r); ip.IsValid() {
+		return clientip.Key(ip)
+	}
+	return r.RemoteAddr
 }
 
 type ctxKey struct{}

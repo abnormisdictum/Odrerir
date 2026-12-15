@@ -92,7 +92,7 @@ func (a *API) patchMe(w http.ResponseWriter, r *http.Request, c *store.Context) 
 }
 
 func (a *API) changePassword(w http.ResponseWriter, r *http.Request, c *store.Context) {
-	if !a.authLimit.Allow(clientIP(r)) {
+	if !a.authLimit.Allow(clientKey(r)) {
 		fail(w, http.StatusTooManyRequests, "Too many attempts. Please wait a minute.")
 		return
 	}

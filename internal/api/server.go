@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/abnormisdictum/odrerir/internal/clientip"
 	"github.com/abnormisdictum/odrerir/internal/settings"
 	"github.com/abnormisdictum/odrerir/internal/storage"
 	"github.com/abnormisdictum/odrerir/internal/store"
@@ -29,7 +30,7 @@ func (a *API) allowedOrigin(origin, host string) bool {
 }
 
 // Apply puts server settings into effect at once: certificate, key
-// exchange, web address and backup store.
+// exchange, web address, trusted reverse proxies and backup store.
 func (a *API) Apply(ctx context.Context, s settings.Server) error {
 	backup, err := a.backupTarget(s.Backup)
 	if err != nil {
@@ -43,6 +44,8 @@ func (a *API) Apply(ctx context.Context, s settings.Server) error {
 	a.storage.SetBackup(backup)
 	addr := s.PublicURL
 	a.server.Store(&addr)
+	proxies := s.TrustedProxies()
+	a.proxies.Store(&proxies)
 	a.sso.SetRedirectURL(a.ssoRedirectURL())
 	return nil
 }
@@ -86,6 +89,11 @@ func (a *API) getServer(w http.ResponseWriter, r *http.Request, c *store.Context
 		"has_backup_key":  s.Backup.SecretKey != "",
 		"bundled_backup":  a.bundled != nil,
 		"current_address": a.publicURL(),
+		// What this very request looks like, so the page can suggest the
+		// reverse proxy's address.
+		"request_from": clientip.Of(r, nil).String(),
+		"forwarded":    r.Header.Get("X-Forwarded-For") != "",
+		"seen_as":      clientIP(r),
 	})
 }
 

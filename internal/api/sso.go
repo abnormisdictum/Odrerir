@@ -46,7 +46,7 @@ func (a *API) providerConfig(ctx context.Context, orgID string) (*sso.Config, er
 
 // ssoStart sends the browser to the organization's identity provider.
 func (a *API) ssoStart(w http.ResponseWriter, r *http.Request) {
-	if !a.authLimit.Allow(clientIP(r)) {
+	if !a.authLimit.Allow(clientKey(r)) {
 		fail(w, http.StatusTooManyRequests, "Too many sign-in attempts. Please wait a minute.")
 		return
 	}

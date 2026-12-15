@@ -65,3 +65,20 @@ func TestKeepSecretsAndPublic(t *testing.T) {
 		t.Fatal("old secrets reused for new certificate or store")
 	}
 }
+
+func TestTrustedProxies(t *testing.T) {
+	s := Defaults("https://music.example.org")
+	s.Proxies = []string{" 172.18.0.5 ", "10.1.2.3/16"}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if s.Proxies[0] != "172.18.0.5/32" || s.Proxies[1] != "10.1.0.0/16" || len(s.TrustedProxies()) != 2 {
+		t.Fatalf("not tidied: %v", s.Proxies)
+	}
+	for _, bad := range []string{"proxy.example.org", "0.0.0.0/0", "10.0.0.0/7", "::/0", "2001:db8::/31"} {
+		s.Proxies = []string{bad}
+		if s.Validate() == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
